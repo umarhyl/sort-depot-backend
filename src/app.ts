@@ -1,0 +1,52 @@
+import 'dotenv/config';
+import express, { Request, Response } from 'express';
+import cors from 'cors';
+import { errorHandler } from './middleware/errorHandler';
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+
+app.use(
+  cors({
+    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  })
+);
+app.use(express.json());
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    data: {
+      service: 'sort-depot-backend',
+      status: 'ok',
+    },
+  });
+});
+
+// Daftarkan route bisnis di sini:
+// app.use('/api/setoran', setoranRoutes);
+// app.use('/api/warga', wargaRoutes);
+// app.use('/api/bank-sampah', bankSampahRoutes);
+// app.use('/api/jenis-sampah', jenisSampahRoutes);
+// app.use('/api/kapasitas', kapasitasRoutes);
+// app.use('/api/options', optionsRoutes);
+// app.use('/api/dashboard', dashboardRoutes);
+
+app.use((req: Request, res: Response) => {
+  res.status(404).json({
+    error: {
+      code: 'ROUTE_NOT_FOUND',
+      message: `Endpoint ${req.method} ${req.originalUrl} tidak ditemukan.`,
+      details: [],
+    },
+  });
+});
+
+app.use(errorHandler);
+
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Sort Depot API berjalan di http://localhost:${PORT}`);
+  });
+}
+
+export default app;

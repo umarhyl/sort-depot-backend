@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum KategoriSampah {
+  PLASTIK
+  KERTAS
+  LOGAM
+  KACA
+  MINYAK_JELANTAH
+  ELEKTRONIK
+}
+
+enum MetodeSetoran {
+  ANTAR_SENDIRI
+  JEMPUT
+}
+
+enum StatusSetoran {
+  DIAJUKAN
+  DISETUJUI
+  SELESAI
+  DITOLAK
+  DIBATALKAN
+}
+
+model Warga {
+  id        Int       @id @default(autoincrement())
+  nama      String
+  noTelepon String    @unique
+  alamat    String
+  saldoPoin Int       @default(0)
+  createdAt DateTime  @default(now())
+  setoran   Setoran[]
+}
+
+model BankSampah {
+  id        Int                   @id @default(autoincrement())
+  nama      String                @unique
+  kecamatan String
+  alamat    String
+  aktif     Boolean               @default(true)
+  createdAt DateTime              @default(now())
+  kapasitas KapasitasBankSampah[]
+  setoran   Setoran[]
+}
+
+model JenisSampah {
+  id            Int                   @id @default(autoincrement())
+  nama          String                @unique
+  kategori      KategoriSampah
+  poinPerKg     Int
+  createdAt     DateTime              @default(now())
+  kapasitas     KapasitasBankSampah[]
+  detailSetoran DetailSetoran[]
+}
+
+// Catatan migrasi SQL: tambahkan constraint berikut pada file migration.sql:
+// ALTER TABLE "KapasitasBankSampah"
+//   ADD CONSTRAINT kapasitas_terisi_valid CHECK ("terisiKg" >= 0 AND "terisiKg" <= "kapasitasMaksKg");
+model KapasitasBankSampah {
+  id              Int         @id @default(autoincrement())
+  bankSampahId    Int
+  jenisSampahId   Int
+  kapasitasMaksKg Decimal     @db.Decimal(10, 2)
+  terisiKg        Decimal     @default(0) @db.Decimal(10, 2)
+  updatedAt       DateTime    @updatedAt
+  bankSampah      BankSampah  @relation(fields: [bankSampahId], references: [id], onDelete: Restrict)
+  jenisSampah     JenisSampah @relation(fields: [jenisSampahId], references: [id], onDelete: Restrict)
+
+  @@unique([bankSampahId, jenisSampahId])
+}
+
+model Setoran {
+  id            Int             @id @default(autoincrement())
+  kodeSetoran   String          @unique
+  wargaId       Int
+  bankSampahId  Int
+  metode        MetodeSetoran
+  jadwalTanggal DateTime        @db.Date
+  status        StatusSetoran   @default(DIAJUKAN)
+  totalBeratKg  Decimal         @default(0) @db.Decimal(10, 2)
+  totalPoin     Int             @default(0)
+  catatan       String?
+  alasanStatus  String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  warga         Warga           @relation(fields: [wargaId], references: [id], onDelete: Restrict)
+  bankSampah    BankSampah      @relation(fields: [bankSampahId], references: [id], onDelete: Restrict)
+  detailSetoran DetailSetoran[]
+  logSetoran    LogSetoran[]
+
+  @@index([status])
+  @@index([bankSampahId])
+  @@index([wargaId])
+  @@index([wargaId, bankSampahId, jadwalTanggal, status])
+}
+
+model DetailSetoran {
+  id                Int         @id @default(autoincrement())
+  setoranId         Int
+  jenisSampahId     Int
+  beratKg           Decimal     @db.Decimal(10, 2)
+  poinPerKgSnapshot Int
+  subtotalPoin      Int
+  setoran           Setoran     @relation(fields: [setoranId], references: [id], onDelete: Cascade)
+  jenisSampah       JenisSampah @relation(fields: [jenisSampahId], references: [id], onDelete: Restrict)
+
+  @@unique([setoranId, jenisSampahId])
+}
+
+model LogSetoran {
+  id               Int            @id @default(autoincrement())
+  setoranId        Int
+  statusSebelumnya StatusSetoran?
+  statusBaru       StatusSetoran
+  aksi             String
+  aktor            String
+  keterangan       String?
+  createdAt        DateTime       @default(now())
+  setoran          Setoran        @relation(fields: [setoranId], references: [id], onDelete: Cascade)
+
+  @@index([setoranId])
+}
