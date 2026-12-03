@@ -172,10 +172,51 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
 ---
 
 ## 6. Kapasitas & Pengangkutan Gudang (`/api/kapasitas`)
+- **`GET /api/kapasitas?bankSampahId=...`** — daftar kapasitas gudang urut `bankSampah.nama asc`, `jenisSampah.nama asc`:
+  ```json
+  {
+    "data": [
+      {
+        "id": 5,
+        "bankSampahId": 1,
+        "jenisSampahId": 5,
+        "kapasitasMaksKg": 20,
+        "terisiKg": 16,
+        "sisaKg": 4,
+        "persenTerisi": 80,
+        "bankSampah": { "id": 1, "nama": "Bank Sampah Sukolilo", "aktif": true },
+        "jenisSampah": { "id": 5, "nama": "Minyak Jelantah", "kategori": "MINYAK_JELANTAH", "poinPerKg": 400 }
+      }
+    ]
+  }
+  ```
+- **`POST /api/kapasitas`** (`201 Created`) — body `{ "bankSampahId": 1, "jenisSampahId": 2, "kapasitasMaksKg": 100 }` (`terisiKg` awal `0`, duplikat kombinasi → `409 DUPLICATE_RECORD`).
 - **`PUT /api/kapasitas/:id`** — body `{ "kapasitasMaksKg": 120 }` (`400` jika `< terisiKg`).
 - **`POST /api/kapasitas/:id/angkut`** — body `{ "beratAngkutKg": 20 }`
   - Mengurangi `terisiKg` secara atomik (`WHERE "terisiKg" >= $beratAngkutKg`).
   - Jika `beratAngkutKg <= 0` atau `> terisiKg` → `400 INVALID_AMOUNT`.
+
+---
+
+## 8. Master Data (`/api/bank-sampah`, `/api/jenis-sampah`, `/api/warga`)
+
+### 8.1 Bank Sampah (`/api/bank-sampah`)
+- **`GET /api/bank-sampah?aktif=true|false`** → `{ "data": [{ "id", "nama", "kecamatan", "alamat", "aktif", "createdAt" }] }` (urut `nama asc`).
+- **`POST /api/bank-sampah`** (`201 Created`) — body `{ "nama", "kecamatan", "alamat", "aktif"?: true }` (duplikat `nama` → `409 DUPLICATE_RECORD`).
+- **`PUT /api/bank-sampah/:id`** — body parsial/penuh `{ "nama"?, "kecamatan"?, "alamat"?, "aktif"? }`.
+- **`DELETE /api/bank-sampah/:id`** — ditolak `409 RELATION_CONFLICT` jika masih memiliki `Setoran` atau `KapasitasBankSampah`.
+
+### 8.2 Jenis Sampah (`/api/jenis-sampah`)
+- **`GET /api/jenis-sampah?kategori=...`** → `{ "data": [{ "id", "nama", "kategori", "poinPerKg", "createdAt" }] }` (urut `nama asc`).
+- **`POST /api/jenis-sampah`** (`201 Created`) — body `{ "nama", "kategori", "poinPerKg" }` (`poinPerKg` integer `> 0`, duplikat `nama` → `409 DUPLICATE_RECORD`).
+- **`PUT /api/jenis-sampah/:id`** — body `{ "nama"?, "kategori"?, "poinPerKg"? }` (tidak mengubah `poinPerKgSnapshot` setoran lama).
+- **`DELETE /api/jenis-sampah/:id`** — ditolak `409 RELATION_CONFLICT` jika masih dipakai di `KapasitasBankSampah` atau `DetailSetoran`.
+
+### 8.3 Warga (`/api/warga`)
+- **`GET /api/warga`** → `{ "data": [{ "id", "nama", "noTelepon", "alamat", "saldoPoin", "createdAt" }] }` (urut `nama asc`).
+- **`POST /api/warga`** (`201 Created`) — body `{ "nama", "noTelepon", "alamat" }` (`saldoPoin` selalu default `0`, input `saldoPoin` diabaikan; duplikat `noTelepon` → `409 DUPLICATE_RECORD`).
+- **`PUT /api/warga/:id`** — body `{ "nama"?, "noTelepon"?, "alamat"? }` (`saldoPoin` tidak dapat diubah dari endpoint ini).
+- **`DELETE /api/warga/:id`** — ditolak `409 RELATION_CONFLICT` jika warga masih memiliki setoran.
 
 ---
 
