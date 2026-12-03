@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import { errorHandler } from './middleware/errorHandler';
+import setoranRoutes from './routes/setoran.routes';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -23,7 +24,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
 });
 
 // Daftarkan route bisnis di sini:
-// app.use('/api/setoran', setoranRoutes);
+app.use('/api/setoran', setoranRoutes);
 // app.use('/api/warga', wargaRoutes);
 // app.use('/api/bank-sampah', bankSampahRoutes);
 // app.use('/api/jenis-sampah', jenisSampahRoutes);
