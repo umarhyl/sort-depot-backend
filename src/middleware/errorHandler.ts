@@ -61,6 +61,21 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     }
   }
 
+  // PostgreSQL ON DELETE RESTRICT (code 23001) dilempar sebagai PrismaClientUnknownRequestError di Prisma 6
+  if (
+    err instanceof Prisma.PrismaClientUnknownRequestError &&
+    (err.message.includes('code: "23001"') || err.message.includes('violates RESTRICT'))
+  ) {
+    res.status(409).json({
+      error: {
+        code: 'RELATION_CONFLICT',
+        message: 'Data masih digunakan oleh transaksi lain dan tidak dapat dihapus.',
+        details: [],
+      },
+    });
+    return;
+  }
+
   console.error(err);
   res.status(500).json({
     error: {

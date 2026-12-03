@@ -259,6 +259,125 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
   }
 });
 
+test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi saldoPoin/relasi', async () => {
+  const server = app.listen(0);
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    server.close();
+    throw new Error('Gagal mendapatkan port server pengujian.');
+  }
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  let bankId: number | null = null;
+  let jenisId: number | null = null;
+  let wargaId: number | null = null;
+
+  try {
+    // 1. Bank Sampah CRUD
+    const bankCreate = await fetch(`${baseUrl}/api/bank-sampah`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nama: 'Bank Sampah Uji BE-03',
+        kecamatan: 'Sukolilo',
+        alamat: 'Jl. Uji No. 1',
+      }),
+    });
+    assert.equal(bankCreate.status, 201);
+    const bankCreatedBody = (await bankCreate.json()) as { data: { id: number; aktif: boolean } };
+    bankId = bankCreatedBody.data.id;
+    assert.equal(bankCreatedBody.data.aktif, true);
+
+    const bankToggle = await fetch(`${baseUrl}/api/bank-sampah/${bankId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aktif: false }),
+    });
+    assert.equal(bankToggle.status, 200);
+    const bankToggledBody = (await bankToggle.json()) as { data: { aktif: boolean } };
+    assert.equal(bankToggledBody.data.aktif, false);
+
+    const bankList = await fetch(`${baseUrl}/api/bank-sampah?aktif=false`);
+    assert.equal(bankList.status, 200);
+
+    const bankDel = await fetch(`${baseUrl}/api/bank-sampah/${bankId}`, { method: 'DELETE' });
+    assert.equal(bankDel.status, 200);
+    bankId = null;
+
+    // 2. Jenis Sampah CRUD
+    const jenisCreate = await fetch(`${baseUrl}/api/jenis-sampah`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nama: 'Kertas Uji BE-03',
+        kategori: 'KERTAS',
+        poinPerKg: 250,
+      }),
+    });
+    assert.equal(jenisCreate.status, 201);
+    const jenisCreatedBody = (await jenisCreate.json()) as { data: { id: number; poinPerKg: number } };
+    jenisId = jenisCreatedBody.data.id;
+    assert.equal(jenisCreatedBody.data.poinPerKg, 250);
+
+    const jenisUpdate = await fetch(`${baseUrl}/api/jenis-sampah/${jenisId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ poinPerKg: 350 }),
+    });
+    assert.equal(jenisUpdate.status, 200);
+
+    const jenisDel = await fetch(`${baseUrl}/api/jenis-sampah/${jenisId}`, { method: 'DELETE' });
+    assert.equal(jenisDel.status, 200);
+    jenisId = null;
+
+    // 3. Warga CRUD + proteksi saldoPoin + 409 RELATION_CONFLICT pada seed
+    const wargaCreate = await fetch(`${baseUrl}/api/warga`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nama: 'Warga Uji BE-03',
+        noTelepon: '089999999003',
+        alamat: 'Jl. Warga Uji No. 3',
+        saldoPoin: 999999,
+      }),
+    });
+    assert.equal(wargaCreate.status, 201);
+    const wargaCreatedBody = (await wargaCreate.json()) as { data: { id: number; saldoPoin: number } };
+    wargaId = wargaCreatedBody.data.id;
+    assert.equal(wargaCreatedBody.data.saldoPoin, 0);
+
+    const wargaUpdate = await fetch(`${baseUrl}/api/warga/${wargaId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nama: 'Warga Uji Updated', saldoPoin: 999999 }),
+    });
+    assert.equal(wargaUpdate.status, 200);
+    const wargaUpdatedBody = (await wargaUpdate.json()) as { data: { nama: string; saldoPoin: number } };
+    assert.equal(wargaUpdatedBody.data.nama, 'Warga Uji Updated');
+    assert.equal(wargaUpdatedBody.data.saldoPoin, 0);
+
+    const wargaDel = await fetch(`${baseUrl}/api/warga/${wargaId}`, { method: 'DELETE' });
+    assert.equal(wargaDel.status, 200);
+    wargaId = null;
+
+    // Hapus warga seed yang punya setoran -> 409 RELATION_CONFLICT
+    const seededWarga = await prisma.warga.findFirstOrThrow({
+      where: { setoran: { some: {} } },
+      select: { id: true },
+    });
+    const conflictDel = await fetch(`${baseUrl}/api/warga/${seededWarga.id}`, { method: 'DELETE' });
+    assert.equal(conflictDel.status, 409);
+    const conflictBody = (await conflictDel.json()) as { error: { code: string } };
+    assert.equal(conflictBody.error.code, 'RELATION_CONFLICT');
+  } finally {
+    if (bankId !== null) await prisma.bankSampah.deleteMany({ where: { id: bankId } });
+    if (jenisId !== null) await prisma.jenisSampah.deleteMany({ where: { id: jenisId } });
+    if (wargaId !== null) await prisma.warga.deleteMany({ where: { id: wargaId } });
+    await prisma.$disconnect();
+    server.close();
+  }
+});
+
 // TODO untuk BE 1 & BE 2 setelah endpoint transaksi dan dashboard selesai:
 test.todo('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin naik)');
 test.todo('Negative case rollback: kapasitas 1 item kurang membatalkan seluruh perubahan terisiKg');

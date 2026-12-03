@@ -44,6 +44,13 @@ export function parseDateOnly(value: unknown, fieldName: string): Date {
   return date;
 }
 
+export function parseRequiredString(value: unknown, fieldName: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new AppError(400, 'VALIDATION_ERROR', `${fieldName} wajib diisi.`);
+  }
+  return value.trim();
+}
+
 export function resolveAktor(req: Request, fallback: AktorRole): AktorRole {
   const raw =
     typeof req.body?.aktor === 'string'
