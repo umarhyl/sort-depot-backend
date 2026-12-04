@@ -4,12 +4,13 @@ import {
   createSetoranHandler,
   deleteSetoranHandler,
   getSetoranDetailHandler,
+  listSetoranHandler,
   updateSetoranHandler,
 } from '../controllers/setoran.controller';
 
 const router = Router();
 
-// BE-04 akan menambahkan router.get('/', ...) di file ini
+router.get('/', asyncHandler(listSetoranHandler));
 router.get('/:id', asyncHandler(getSetoranDetailHandler));
 router.post('/', asyncHandler(createSetoranHandler));
 router.put('/:id', asyncHandler(updateSetoranHandler));
