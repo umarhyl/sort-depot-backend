@@ -7,6 +7,7 @@ import wargaRoutes from './routes/warga.routes';
 import bankSampahRoutes from './routes/bankSampah.routes';
 import jenisSampahRoutes from './routes/jenisSampah.routes';
 import optionsRoutes from './routes/options.routes';
+import dashboardRoutes from './routes/dashboard.routes';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -33,8 +34,8 @@ app.use('/api/warga', wargaRoutes);
 app.use('/api/bank-sampah', bankSampahRoutes);
 app.use('/api/jenis-sampah', jenisSampahRoutes);
 app.use('/api/options', optionsRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 // app.use('/api/kapasitas', kapasitasRoutes);
-// app.use('/api/dashboard', dashboardRoutes);
 
 app.use((req: Request, res: Response) => {
   res.status(404).json({
