@@ -15,6 +15,12 @@ import {
   getSetoranById,
   updateSetoran,
 } from '../services/setoran.service';
+import {
+  approveSetoran,
+  cancelSetoran,
+  completeSetoran,
+  rejectSetoran,
+} from '../services/setoranTransaction.service';
 
 export async function getSetoranDetailHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
@@ -95,5 +101,33 @@ export async function updateSetoranHandler(req: Request, res: Response): Promise
 export async function deleteSetoranHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
   const data = await deleteSetoran(id);
+  res.json({ data });
+}
+
+export async function approveSetoranHandler(req: Request, res: Response): Promise<void> {
+  const id = parsePositiveInt(req.params.id, 'id');
+  const aktor = resolveAktor(req, 'Pengurus');
+  const data = await approveSetoran(id, aktor);
+  res.json({ data });
+}
+
+export async function rejectSetoranHandler(req: Request, res: Response): Promise<void> {
+  const id = parsePositiveInt(req.params.id, 'id');
+  const aktor = resolveAktor(req, 'Pengurus');
+  const data = await rejectSetoran(id, req.body?.alasan, aktor);
+  res.json({ data });
+}
+
+export async function completeSetoranHandler(req: Request, res: Response): Promise<void> {
+  const id = parsePositiveInt(req.params.id, 'id');
+  const aktor = resolveAktor(req, 'Pengurus');
+  const data = await completeSetoran(id, aktor);
+  res.json({ data });
+}
+
+export async function cancelSetoranHandler(req: Request, res: Response): Promise<void> {
+  const id = parsePositiveInt(req.params.id, 'id');
+  const aktor = resolveAktor(req, 'Pengurus');
+  const data = await cancelSetoran(id, req.body?.alasan, aktor);
   res.json({ data });
 }
