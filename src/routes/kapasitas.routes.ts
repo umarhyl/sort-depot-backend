@@ -1,10 +1,17 @@
 import { Router } from 'express';
 import { asyncHandler } from '../lib/request';
-import { angkutKapasitasHandler } from '../controllers/kapasitas.controller';
+import {
+  angkutKapasitasHandler,
+  createKapasitasHandler,
+  listKapasitasHandler,
+  updateKapasitasHandler,
+} from '../controllers/kapasitas.controller';
 
 const router = Router();
 
-// BE-07 akan menambahkan GET /, POST /, PUT /:id di file ini
+router.get('/', asyncHandler(listKapasitasHandler));
+router.post('/', asyncHandler(createKapasitasHandler));
 router.post('/:id/angkut', asyncHandler(angkutKapasitasHandler));
+router.put('/:id', asyncHandler(updateKapasitasHandler));
 
 export default router;
