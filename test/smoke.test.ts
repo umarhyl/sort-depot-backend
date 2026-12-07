@@ -378,8 +378,337 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
   }
 });
 
-// TODO untuk BE 1 & BE 2 setelah endpoint transaksi dan dashboard selesai:
-test.todo('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin naik)');
-test.todo('Negative case rollback: kapasitas 1 item kurang membatalkan seluruh perubahan terisiKg');
-test.todo('Negative case idempotency: approve/complete ganda dan transisi ilegal mengembalikan 409');
-test.todo('Dashboard summary cocok dengan agregasi seluruh data terfilter lintas halaman');
+// BE-08: 4 Skenario Uji Wajib PRD
+test('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin naik)', async () => {
+  const server = app.listen(0);
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    server.close();
+    throw new Error('Gagal mendapatkan port server pengujian.');
+  }
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const bank = await prisma.bankSampah.findFirstOrThrow({ where: { nama: 'Bank Sampah Sukolilo' } });
+  const warga = await prisma.warga.findFirstOrThrow({ orderBy: { id: 'asc' } });
+  const pet = await prisma.jenisSampah.findFirstOrThrow({ where: { nama: 'Botol Plastik PET' } });
+  const kardus = await prisma.jenisSampah.findFirstOrThrow({ where: { nama: 'Kardus Bekas' } });
+
+  const [kapPetBefore, kapKardusBefore] = await Promise.all([
+    prisma.kapasitasBankSampah.findUniqueOrThrow({
+      where: { bankSampahId_jenisSampahId: { bankSampahId: bank.id, jenisSampahId: pet.id } },
+    }),
+    prisma.kapasitasBankSampah.findUniqueOrThrow({
+      where: { bankSampahId_jenisSampahId: { bankSampahId: bank.id, jenisSampahId: kardus.id } },
+    }),
+  ]);
+  const saldoBefore = warga.saldoPoin;
+  let createdId: number | null = null;
+
+  try {
+    const createRes = await fetch(`${baseUrl}/api/setoran`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Warga' },
+      body: JSON.stringify({
+        wargaId: warga.id,
+        bankSampahId: bank.id,
+        metode: 'ANTAR_SENDIRI',
+        jadwalTanggal: '2026-12-28',
+        items: [
+          { jenisSampahId: pet.id, beratKg: 5 },
+          { jenisSampahId: kardus.id, beratKg: 3 },
+        ],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as {
+      data: { id: number; status: string; totalBeratKg: number; totalPoin: number };
+    };
+    createdId = created.data.id;
+    assert.equal(created.data.status, 'DIAJUKAN');
+    assert.equal(created.data.totalBeratKg, 8);
+    assert.equal(created.data.totalPoin, 2100);
+
+    const approveRes = await fetch(`${baseUrl}/api/setoran/${createdId}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Pengurus' },
+      body: JSON.stringify({ aktor: 'Pengurus' }),
+    });
+    assert.equal(approveRes.status, 200);
+    const approved = (await approveRes.json()) as { data: { status: string } };
+    assert.equal(approved.data.status, 'DISETUJUI');
+
+    const [kapPetAfterApprove, kapKardusAfterApprove] = await Promise.all([
+      prisma.kapasitasBankSampah.findUniqueOrThrow({ where: { id: kapPetBefore.id } }),
+      prisma.kapasitasBankSampah.findUniqueOrThrow({ where: { id: kapKardusBefore.id } }),
+    ]);
+    assert.equal(Number(kapPetAfterApprove.terisiKg), Number(kapPetBefore.terisiKg) + 5);
+    assert.equal(Number(kapKardusAfterApprove.terisiKg), Number(kapKardusBefore.terisiKg) + 3);
+
+    const completeRes = await fetch(`${baseUrl}/api/setoran/${createdId}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Pengurus' },
+      body: JSON.stringify({ aktor: 'Pengurus' }),
+    });
+    assert.equal(completeRes.status, 200);
+    const completed = (await completeRes.json()) as {
+      data: {
+        status: string;
+        warga: { saldoPoin: number };
+        logSetoran: Array<{ aksi: string }>;
+      };
+    };
+    assert.equal(completed.data.status, 'SELESAI');
+    assert.equal(completed.data.warga.saldoPoin, saldoBefore + 2100);
+    assert.deepEqual(
+      completed.data.logSetoran.map((l) => l.aksi),
+      ['CREATE', 'APPROVE', 'COMPLETE']
+    );
+  } finally {
+    if (createdId !== null) {
+      await prisma.setoran.deleteMany({ where: { id: createdId } });
+    }
+    await prisma.kapasitasBankSampah.update({
+      where: { id: kapPetBefore.id },
+      data: { terisiKg: kapPetBefore.terisiKg },
+    });
+    await prisma.kapasitasBankSampah.update({
+      where: { id: kapKardusBefore.id },
+      data: { terisiKg: kapKardusBefore.terisiKg },
+    });
+    await prisma.warga.update({
+      where: { id: warga.id },
+      data: { saldoPoin: saldoBefore },
+    });
+    await prisma.$disconnect();
+    server.close();
+  }
+});
+
+test('Negative case rollback: kapasitas 1 item kurang membatalkan seluruh perubahan terisiKg', async () => {
+  const server = app.listen(0);
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    server.close();
+    throw new Error('Gagal mendapatkan port server pengujian.');
+  }
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const kandidat = await prisma.setoran.findUniqueOrThrow({
+      where: { kodeSetoran: 'SD-20261130-016' },
+      include: { detailSetoran: true, logSetoran: true },
+    });
+    const pet = await prisma.jenisSampah.findFirstOrThrow({ where: { nama: 'Botol Plastik PET' } });
+    const kapPetBefore = await prisma.kapasitasBankSampah.findUniqueOrThrow({
+      where: { bankSampahId_jenisSampahId: { bankSampahId: kandidat.bankSampahId, jenisSampahId: pet.id } },
+    });
+
+    const approveRes = await fetch(`${baseUrl}/api/setoran/${kandidat.id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aktor: 'Pengurus' }),
+    });
+    assert.equal(approveRes.status, 400);
+    const errBody = (await approveRes.json()) as {
+      error: { code: string; details: Array<{ namaJenis: string }> };
+    };
+    assert.equal(errBody.error.code, 'CAPACITY_EXCEEDED');
+    assert.ok(errBody.error.details.length >= 1);
+
+    const [kandidatAfter, kapPetAfter] = await Promise.all([
+      prisma.setoran.findUniqueOrThrow({
+        where: { id: kandidat.id },
+        include: { logSetoran: true },
+      }),
+      prisma.kapasitasBankSampah.findUniqueOrThrow({ where: { id: kapPetBefore.id } }),
+    ]);
+    assert.equal(kandidatAfter.status, 'DIAJUKAN');
+    assert.equal(Number(kapPetAfter.terisiKg), Number(kapPetBefore.terisiKg));
+    assert.equal(kandidatAfter.logSetoran.length, kandidat.logSetoran.length);
+  } finally {
+    await prisma.$disconnect();
+    server.close();
+  }
+});
+
+test('Negative case idempotency: approve/complete ganda, transisi ilegal, race condition, cancel & angkut', async () => {
+  const server = app.listen(0);
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    server.close();
+    throw new Error('Gagal mendapatkan port server pengujian.');
+  }
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const bank = await prisma.bankSampah.findFirstOrThrow({ where: { nama: 'Bank Sampah Sukolilo' } });
+  const wargaList = await prisma.warga.findMany({ orderBy: { id: 'asc' }, take: 3 });
+  const pet = await prisma.jenisSampah.findFirstOrThrow({ where: { nama: 'Botol Plastik PET' } });
+  const jelantah = await prisma.jenisSampah.findFirstOrThrow({ where: { nama: 'Minyak Jelantah' } });
+
+  const [kapPetBefore, kapJelantahBefore] = await Promise.all([
+    prisma.kapasitasBankSampah.findUniqueOrThrow({
+      where: { bankSampahId_jenisSampahId: { bankSampahId: bank.id, jenisSampahId: pet.id } },
+    }),
+    prisma.kapasitasBankSampah.findUniqueOrThrow({
+      where: { bankSampahId_jenisSampahId: { bankSampahId: bank.id, jenisSampahId: jelantah.id } },
+    }),
+  ]);
+  const saldo0Before = wargaList[0].saldoPoin;
+  const createdIds: number[] = [];
+
+  try {
+    // Pastikan bersih dari sisa test jika run sebelumnya terputus
+    await prisma.setoran.deleteMany({
+      where: { jadwalTanggal: new Date('2026-12-29T00:00:00.000Z') },
+    });
+
+    const postSetoran = async (wargaId: number, jadwalTanggal: string, jenisSampahId: number, beratKg: number) => {
+      const res = await fetch(`${baseUrl}/api/setoran`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wargaId,
+          bankSampahId: bank.id,
+          metode: 'ANTAR_SENDIRI',
+          jadwalTanggal,
+          items: [{ jenisSampahId, beratKg }],
+        }),
+      });
+      assert.equal(res.status, 201);
+      const body = (await res.json()) as { data: { id: number } };
+      createdIds.push(body.data.id);
+      return body.data.id;
+    };
+
+    const s1 = await postSetoran(wargaList[0].id, '2026-12-29', pet.id, 1);
+
+    // 1. Transisi ilegal: complete langsung dari DIAJUKAN -> 409
+    const illegalComplete = await fetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' });
+    assert.equal(illegalComplete.status, 409);
+
+    // 2. Klik ganda paralel approve -> 1x 200, 1x 409
+    const [app1, app2] = await Promise.all([
+      fetch(`${baseUrl}/api/setoran/${s1}/approve`, { method: 'POST' }),
+      fetch(`${baseUrl}/api/setoran/${s1}/approve`, { method: 'POST' }),
+    ]);
+    assert.deepEqual([app1.status, app2.status].sort(), [200, 409]);
+
+    // 3. Klik ganda paralel complete -> 1x 200, 1x 409
+    const [cmp1, cmp2] = await Promise.all([
+      fetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' }),
+      fetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' }),
+    ]);
+    assert.deepEqual([cmp1.status, cmp2.status].sort(), [200, 409]);
+
+    const warga0After = await prisma.warga.findUniqueOrThrow({ where: { id: wargaList[0].id } });
+    assert.equal(warga0After.saldoPoin, saldo0Before + pet.poinPerKg);
+
+    // 4. Race condition lintas setoran: sisa jelantah = 4 kg, dua setoran masing-masing 3 kg di-approve paralel
+    const s2 = await postSetoran(wargaList[1].id, '2026-12-29', jelantah.id, 3);
+    const s3 = await postSetoran(wargaList[2].id, '2026-12-29', jelantah.id, 3);
+    const [race1, race2] = await Promise.all([
+      fetch(`${baseUrl}/api/setoran/${s2}/approve`, { method: 'POST' }),
+      fetch(`${baseUrl}/api/setoran/${s3}/approve`, { method: 'POST' }),
+    ]);
+    assert.deepEqual([race1.status, race2.status].sort(), [200, 400]);
+
+    const winnerId = race1.status === 200 ? s2 : s3;
+
+    // 5. Cancel setoran DISETUJUI -> terisiKg kembali berkurang
+    const cancelRes = await fetch(`${baseUrl}/api/setoran/${winnerId}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alasan: 'Uji pembatalan BE-08' }),
+    });
+    assert.equal(cancelRes.status, 200);
+    const kapJelantahAfterCancel = await prisma.kapasitasBankSampah.findUniqueOrThrow({
+      where: { id: kapJelantahBefore.id },
+    });
+    assert.equal(Number(kapJelantahAfterCancel.terisiKg), Number(kapJelantahBefore.terisiKg));
+
+    // 6. Angkut gudang: melebihi terisiKg -> 400 INVALID_AMOUNT; nilai valid -> 200
+    const badAngkut = await fetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ beratAngkutKg: 9999 }),
+    });
+    assert.equal(badAngkut.status, 400);
+
+    const okAngkut = await fetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ beratAngkutKg: 1 }),
+    });
+    assert.equal(okAngkut.status, 200);
+    const angkutBody = (await okAngkut.json()) as { data: { terisiKg: number } };
+    assert.equal(angkutBody.data.terisiKg, Number(kapJelantahBefore.terisiKg) - 1);
+  } finally {
+    if (createdIds.length > 0) {
+      await prisma.setoran.deleteMany({ where: { id: { in: createdIds } } });
+    }
+    await prisma.kapasitasBankSampah.update({
+      where: { id: kapPetBefore.id },
+      data: { terisiKg: kapPetBefore.terisiKg },
+    });
+    await prisma.kapasitasBankSampah.update({
+      where: { id: kapJelantahBefore.id },
+      data: { terisiKg: kapJelantahBefore.terisiKg },
+    });
+    await prisma.warga.update({
+      where: { id: wargaList[0].id },
+      data: { saldoPoin: saldo0Before },
+    });
+    await prisma.$disconnect();
+    server.close();
+  }
+});
+
+test('Dashboard summary cocok dengan agregasi seluruh data terfilter lintas halaman', async () => {
+  const server = app.listen(0);
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    server.close();
+    throw new Error('Gagal mendapatkan port server pengujian.');
+  }
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const bank = await prisma.bankSampah.findFirstOrThrow({ where: { nama: 'Bank Sampah Sukolilo' } });
+
+    const allItems: Array<{ status: string; totalBeratKg: number; totalPoin: number }> = [];
+    let page = 1;
+    let totalPages = 1;
+    do {
+      const res = await fetch(`${baseUrl}/api/setoran?bankSampahId=${bank.id}&limit=5&page=${page}`);
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        data: Array<{ status: string; totalBeratKg: number; totalPoin: number }>;
+        meta: { totalPages: number };
+      };
+      allItems.push(...body.data);
+      totalPages = body.meta.totalPages;
+      page += 1;
+    } while (page <= totalPages);
+
+    const summaryRes = await fetch(`${baseUrl}/api/dashboard/summary?bankSampahId=${bank.id}`);
+    assert.equal(summaryRes.status, 200);
+    const summaryBody = (await summaryRes.json()) as {
+      data: {
+        ringkasan: { totalSetoran: number; totalBeratKg: number; totalPoin: number };
+        perStatus: Array<{ status: string; jumlah: number }>;
+      };
+    };
+
+    const expectedBerat = Number(allItems.reduce((sum, item) => sum + item.totalBeratKg, 0).toFixed(2));
+    const expectedPoin = allItems.reduce((sum, item) => sum + item.totalPoin, 0);
+    assert.equal(summaryBody.data.ringkasan.totalSetoran, allItems.length);
+    assert.equal(summaryBody.data.ringkasan.totalBeratKg, expectedBerat);
+    assert.equal(summaryBody.data.ringkasan.totalPoin, expectedPoin);
+
+    const statusSum = summaryBody.data.perStatus.reduce((sum, row) => sum + row.jumlah, 0);
+    assert.equal(statusSum, allItems.length);
+  } finally {
+    await prisma.$disconnect();
+    server.close();
+  }
+});

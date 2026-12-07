@@ -3,7 +3,7 @@
 REST API untuk **Sort Depot** (Sistem Pengelolaan Setoran Sampah Daur Ulang & Kapasitas Bank Sampah) — Proyek Akhir Pemrograman Web (`ET234305`), Departemen Teknologi Informasi ITS.
 
 - **Stack:** Express 4, TypeScript, Prisma 6, PostgreSQL (lokal/Neon)
-- **Repositori Frontend:** *(isi tautan repo `sort-depot-frontend`)*
+- **Repositori Frontend:** https://github.com/umarhyl/sort-depot-frontend
 - **Kontrak API JSON:** lihat [API_CONTRACT.md](./API_CONTRACT.md)
 
 ---
