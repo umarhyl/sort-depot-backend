@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
+import prisma from './lib/prisma';
 import { errorHandler } from './middleware/errorHandler';
 import setoranRoutes from './routes/setoran.routes';
 import wargaRoutes from './routes/warga.routes';
@@ -27,6 +28,26 @@ app.get('/api/health', (_req: Request, res: Response) => {
       status: 'ok',
     },
   });
+});
+
+app.get('/api/health/db', async (_req: Request, res: Response) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
+      data: {
+        service: 'sort-depot-backend',
+        database: 'connected',
+      },
+    });
+  } catch {
+    res.status(503).json({
+      error: {
+        code: 'DATABASE_UNAVAILABLE',
+        message: 'Koneksi database PostgreSQL/Neon belum terhubung.',
+        details: [],
+      },
+    });
+  }
 });
 
 // Daftarkan route bisnis di sini:

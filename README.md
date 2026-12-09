@@ -114,17 +114,28 @@ test/
 ```powershell
 npm install
 copy .env.example .env
-# Edit DATABASE_URL di .env (PostgreSQL lokal atau Neon)
-npx prisma migrate dev --name init
+# Edit DATABASE_URL (pooled) & DIRECT_URL (direct) di .env untuk Neon atau PostgreSQL lokal
+npm run prisma:generate
+npm run prisma:deploy
 npm run seed
 npm run typecheck
 npm test
 npm run dev
 ```
 
-*(Opsional tapi direkomendasikan di file `migration.sql` hasil migrasi: tambahkan `ALTER TABLE "KapasitasBankSampah" ADD CONSTRAINT kapasitas_terisi_valid CHECK ("terisiKg" >= 0 AND "terisiKg" <= "kapasitasMaksKg");`.)*
+### Setup Database Neon (PostgreSQL Serverless)
 
-Cek server aktif di `http://localhost:3000/api/health`.
+1. Buat project baru di [Neon Console](https://console.neon.tech) (pilih region terdekat, mis. `aws-ap-southeast-1`).
+2. Di halaman **Connection Details**, salin dua URL ke `.env`:
+   - **Pooled connection** -> `DATABASE_URL` (tambahkan `&pgbouncer=true&connect_timeout=15` di belakang `?sslmode=require`).
+   - **Direct connection** (uncheck *Pooled*) -> `DIRECT_URL` (dipakai otomatis oleh Prisma saat migrasi).
+3. Jalankan migrasi dan seed sekaligus:
+
+```powershell
+npm run db:setup
+```
+
+4. Cek server aktif di `http://localhost:3000/api/health` dan koneksi database di `http://localhost:3000/api/health/db`.
 
 ---
 
