@@ -9,7 +9,8 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
 - **Tipe angka:** Seluruh kolom `Decimal` Prisma (`beratKg`, `totalBeratKg`, `kapasitasMaksKg`, `terisiKg`, `sisaKg`) **wajib dikonversi ke `Number`** sebelum dikirim ke JSON.
 - **Format tanggal:** `jadwalTanggal` menggunakan string ISO tanggal `YYYY-MM-DD`.
 - **Rumus poin (FE & BE identik):** `subtotalPoin = Math.round(Number(beratKg) * poinPerKg)`.
-- **Aktor log (opsional):** Frontend mengirim `aktor` (`"Warga"` atau `"Pengurus"`) di body aksi atau header `X-Actor-Role`; backend default `"Pengurus"` untuk aksi verifikasi dan `"Warga"` untuk pengajuan.
+- **Sesi** Masuk lewat `POST /api/auth/login` atau daftar warga lewat `POST /api/auth/register`. API menerima cookie HttpOnly atau Bearer token. Peran dan aktor log mengikuti akun. `POST /api/auth/logout` mencabut sesi aktif.
+- **Berat** Kilogram positif dengan maksimal dua desimal. Kapasitas terisi mencakup stok fisik dan reservasi untuk setoran DISETUJUI.
 
 ---
 
@@ -136,7 +137,6 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
   "metode": "ANTAR_SENDIRI",
   "jadwalTanggal": "2026-12-03",
   "catatan": "Kardus sudah diikat",
-  "aktor": "Warga",
   "items": [
     { "jenisSampahId": 1, "beratKg": 5 },
     { "jenisSampahId": 2, "beratKg": 3 }
@@ -151,7 +151,7 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
 ---
 
 ## 5. Aksi Transisi Status (`POST /api/setoran/:id/<aksi>`)
-- **`POST /api/setoran/:id/approve`** — body opsional `{ "aktor": "Pengurus" }`
+- **`POST /api/setoran/:id/approve`** — tanpa body
   - Gagal kapasitas kurang → `400 CAPACITY_EXCEEDED`, contoh:
     ```json
     {
@@ -165,13 +165,15 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
     }
     ```
   - Status bukan `DIAJUKAN` / klik ganda → `409 INVALID_STATUS_TRANSITION`.
-- **`POST /api/setoran/:id/reject`** — body wajib `{ "alasan": "...", "aktor": "Pengurus" }` (`400` jika alasan kosong).
-- **`POST /api/setoran/:id/complete`** — body opsional `{ "aktor": "Pengurus" }` (`409` jika bukan `DISETUJUI`).
-- **`POST /api/setoran/:id/cancel`** — body wajib `{ "alasan": "...", "aktor": "Pengurus" }` (`409` jika bukan `DISETUJUI`).
+- **`POST /api/setoran/:id/reject`** — body wajib `{ "alasan": "..." }` (`400` jika alasan kosong).
+- **`POST /api/setoran/:id/complete`** — tanpa body (`409` jika bukan `DISETUJUI`).
+- **`POST /api/setoran/:id/cancel`** — body wajib `{ "alasan": "..." }` (`409` jika bukan `DISETUJUI`).
 
 ---
 
 ## 6. Kapasitas & Pengangkutan Gudang (`/api/kapasitas`)
+
+Batas angkut adalah stok fisik, yaitu `terisiKg - reservasiKg`. Penyelesaian mengubah reservasi menjadi stok fisik. Pembatalan melepas reservasi dan mengurangi terisiKg.
 - **`GET /api/kapasitas?bankSampahId=...`** — daftar kapasitas gudang urut `bankSampah.nama asc`, `jenisSampah.nama asc`:
   ```json
   {
@@ -193,8 +195,8 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
 - **`POST /api/kapasitas`** (`201 Created`) — body `{ "bankSampahId": 1, "jenisSampahId": 2, "kapasitasMaksKg": 100 }` (`terisiKg` awal `0`, duplikat kombinasi → `409 DUPLICATE_RECORD`).
 - **`PUT /api/kapasitas/:id`** — body `{ "kapasitasMaksKg": 120 }` (`400` jika `< terisiKg`).
 - **`POST /api/kapasitas/:id/angkut`** — body `{ "beratAngkutKg": 20 }`
-  - Mengurangi `terisiKg` secara atomik (`WHERE "terisiKg" >= $beratAngkutKg`).
-  - Jika `beratAngkutKg <= 0` atau `> terisiKg` → `400 INVALID_AMOUNT`.
+  - Mengurangi `terisiKg` secara atomik (`WHERE "terisiKg" - "reservasiKg" >= $beratAngkutKg`).
+  - Jika `beratAngkutKg <= 0` atau `> terisiKg - reservasiKg` → `400 INVALID_AMOUNT`.
 
 ---
 

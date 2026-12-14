@@ -1,85 +1,49 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
-import type { UserRole } from '@prisma/client';
+import { promisify } from 'node:util';
+import type { Prisma } from '@prisma/client';
+
+const scrypt = promisify(crypto.scrypt);
 
 export const AUTH_COOKIE_NAME = 'sd_token';
 const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
-export interface AuthTokenPayload {
-  userId: number;
-  username: string;
-  nama: string;
-  role: UserRole;
-  wargaId: number | null;
-  exp: number;
+export function getAuthSecret(): string {
+  const secret = process.env.AUTH_SECRET?.trim();
+  if (!secret || secret.length < 32 || secret.startsWith('ganti-dengan-') || new Set(secret).size < 10) {
+    throw new Error('AUTH_SECRET wajib diisi dengan kunci acak minimal 32 karakter.');
+  }
+  return secret;
 }
 
-function getAuthSecret(): string {
-  return process.env.AUTH_SECRET || 'sort-depot-dev-secret-change-me';
-}
-
-export function hashPassword(password: string): string {
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  const hash = ((await scrypt(password, salt, 64)) as Buffer).toString('hex');
   return `${salt}:${hash}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const parts = stored.split(':');
   if (parts.length !== 2) return false;
   const [salt, hashHex] = parts;
   if (!salt || !hashHex) return false;
 
   const expected = Buffer.from(hashHex, 'hex');
-  const actual = crypto.scryptSync(password, salt, 64);
+  const actual = (await scrypt(password, salt, 64)) as Buffer;
   if (expected.length !== actual.length) return false;
   return crypto.timingSafeEqual(expected, actual);
 }
 
-function signHmac(input: string): Buffer {
-  return crypto.createHmac('sha256', getAuthSecret()).update(input).digest();
+export function sessionDigest(token: string): string {
+  return crypto.createHmac('sha256', getAuthSecret()).update(token).digest('hex');
 }
 
-export function signAuthToken(user: Omit<AuthTokenPayload, 'exp'>): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const payload: AuthTokenPayload = {
-    ...user,
-    exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS,
-  };
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = signHmac(`${header}.${body}`).toString('base64url');
-  return `${header}.${body}.${signature}`;
-}
-
-export function verifyAuthToken(token: string): AuthTokenPayload | null {
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const [header, body, sig] = parts;
-  if (!header || !body || !sig) return null;
-
-  try {
-    const expectedSig = signHmac(`${header}.${body}`);
-    const actualSig = Buffer.from(sig, 'base64url');
-    if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
-      return null;
-    }
-
-    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as AuthTokenPayload;
-    if (
-      typeof parsed.userId !== 'number' ||
-      typeof parsed.username !== 'string' ||
-      typeof parsed.role !== 'string' ||
-      typeof parsed.exp !== 'number'
-    ) {
-      return null;
-    }
-    if (parsed.exp <= Math.floor(Date.now() / 1000)) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
+export async function createSession(db: Prisma.TransactionClient, userId: number): Promise<string> {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + TOKEN_TTL_SECONDS * 1000);
+  await db.session.deleteMany({ where: { expiresAt: { lte: new Date() } } });
+  await db.session.create({ data: { digest: sessionDigest(token), userId, expiresAt } });
+  return token;
 }
 
 export function extractTokenFromRequest(req: Request): string | null {

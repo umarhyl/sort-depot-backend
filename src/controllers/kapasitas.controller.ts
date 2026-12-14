@@ -11,6 +11,7 @@ interface KapasitasPayload {
   jenisSampahId: number;
   kapasitasMaksKg: number;
   terisiKg: number;
+  reservasiKg: number;
   sisaKg: number;
   persenTerisi: number;
   updatedAt: Date;
@@ -24,6 +25,7 @@ interface KapasitasRow {
   jenisSampahId: number;
   kapasitasMaksKg: NumericLike;
   terisiKg: NumericLike;
+  reservasiKg: NumericLike;
   updatedAt: Date;
   bankSampah: { id: number; nama: string; aktif: boolean };
   jenisSampah: { id: number; nama: string; kategori: string; poinPerKg: number };
@@ -38,6 +40,7 @@ function mapKapasitasPayload(row: KapasitasRow): KapasitasPayload {
     jenisSampahId: row.jenisSampahId,
     kapasitasMaksKg,
     terisiKg,
+    reservasiKg: toNumber(row.reservasiKg),
     sisaKg: Number((kapasitasMaksKg - terisiKg).toFixed(2)),
     persenTerisi: kapasitasMaksKg > 0 ? Math.round((terisiKg / kapasitasMaksKg) * 100) : 0,
     updatedAt: row.updatedAt,

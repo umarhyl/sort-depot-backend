@@ -142,6 +142,9 @@ async function prepareSetoranMutation(
 
   const totalBeratKg = Number(detailRows.reduce((sum, d) => sum + d.beratKg, 0).toFixed(2));
   const totalPoin = detailRows.reduce((sum, d) => sum + d.subtotalPoin, 0);
+  if (totalBeratKg >= 1e8 || !Number.isSafeInteger(totalPoin) || totalPoin > 2147483647) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Total berat atau poin melebihi batas penyimpanan.');
+  }
 
   return {
     wargaId,
@@ -157,17 +160,9 @@ async function prepareSetoranMutation(
 
 async function generateKodeSetoran(tx: Prisma.TransactionClient, jadwalTanggal: Date): Promise<string> {
   const ymd = jadwalTanggal.toISOString().slice(0, 10).replace(/-/g, '');
-  const prefix = `SD-${ymd}-`;
 
-  const latest = await tx.setoran.findFirst({
-    where: { kodeSetoran: { startsWith: prefix } },
-    orderBy: { kodeSetoran: 'desc' },
-    select: { kodeSetoran: true },
-  });
-
-  const lastSeq = latest ? Number(latest.kodeSetoran.slice(prefix.length)) : 0;
-  const nextSeq = Number.isInteger(lastSeq) && lastSeq >= 0 ? lastSeq + 1 : 1;
-  return `${prefix}${String(nextSeq).padStart(3, '0')}`;
+  const [row] = await tx.$queryRaw<Array<{ seq: bigint }>>`SELECT nextval('ticket_number') AS seq`;
+  return `SD-${ymd}-${String(row.seq).padStart(3, '0')}`;
 }
 
 export async function getSetoranById(id: number, db: DbClient = prisma) {
@@ -305,7 +300,7 @@ export async function updateSetoran(
 
     // Conditional updateMany mencegah race condition jika status berubah sebelum commit
     const updated = await tx.setoran.updateMany({
-      where: { id, status: 'DIAJUKAN' },
+      where: { id, status: 'DIAJUKAN', wargaId: expectedWargaId },
       data: {
         wargaId: data.wargaId,
         bankSampahId: data.bankSampahId,
@@ -364,7 +359,7 @@ export async function deleteSetoran(id: number, expectedWargaId?: number) {
     }
 
     const deleted = await tx.setoran.deleteMany({
-      where: { id, status: 'DIAJUKAN' },
+      where: { id, status: 'DIAJUKAN', wargaId: expectedWargaId },
     });
     if (deleted.count === 0) {
       throw new AppError(

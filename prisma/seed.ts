@@ -4,6 +4,7 @@ import {
   JenisSampah,
   KategoriSampah,
   MetodeSetoran,
+  Prisma,
   PrismaClient,
   StatusSetoran,
   Warga,
@@ -25,7 +26,7 @@ interface SeedSetoranInput {
   items: Array<{ jenis: string; berat: number }>;
 }
 
-async function main(): Promise<void> {
+async function seed(prisma: Prisma.TransactionClient): Promise<void> {
   // 1. Jenis Sampah (6 kategori)
   const jenisData: Array<{ nama: string; kategori: KategoriSampah; poinPerKg: number }> = [
     { nama: 'Botol Plastik PET', kategori: 'PLASTIK', poinPerKg: 300 },
@@ -121,21 +122,21 @@ async function main(): Promise<void> {
   const demoUsers = [
     {
       username: 'pengurus@sortdepot.id',
-      passwordHash: hashPassword('pengurus123'),
+      passwordHash: await hashPassword('pengurus123'),
       nama: 'Admin Pengurus Depot',
       role: 'PENGURUS' as const,
       wargaId: null,
     },
     {
       username: 'budi@sortdepot.id',
-      passwordHash: hashPassword('warga123'),
+      passwordHash: await hashPassword('warga123'),
       nama: 'Budi Santoso',
       role: 'WARGA' as const,
       wargaId: wargaMap['081234567001'].id,
     },
     {
       username: 'siti@sortdepot.id',
-      passwordHash: hashPassword('warga123'),
+      passwordHash: await hashPassword('warga123'),
       nama: 'Siti Aminah',
       role: 'WARGA' as const,
       wargaId: wargaMap['081234567002'].id,
@@ -145,11 +146,7 @@ async function main(): Promise<void> {
   for (const acc of demoUsers) {
     await prisma.user.upsert({
       where: { username: acc.username },
-      update: {
-        nama: acc.nama,
-        role: acc.role,
-        wargaId: acc.wargaId,
-      },
+      update: {},
       create: acc,
     });
   }
@@ -277,6 +274,7 @@ async function main(): Promise<void> {
   ];
 
   const terisiDelta = new Map<string, number>();
+  const reserved = new Map<string, number>();
   const poinDelta = new Map<number, number>();
 
   for (const s of seedSetoran) {
@@ -339,6 +337,9 @@ async function main(): Promise<void> {
     if (s.status === 'DISETUJUI' || s.status === 'SELESAI') {
       for (const d of detailRows) {
         const key = `${bank.id}:${d.jenisSampahId}`;
+        if (s.status === 'DISETUJUI') {
+          reserved.set(key, (reserved.get(key) ?? 0) + d.beratKg);
+        }
         terisiDelta.set(key, (terisiDelta.get(key) ?? 0) + d.beratKg);
       }
     }
@@ -351,7 +352,7 @@ async function main(): Promise<void> {
     const [bankSampahId, jenisSampahId] = key.split(':').map(Number);
     await prisma.kapasitasBankSampah.update({
       where: { bankSampahId_jenisSampahId: { bankSampahId, jenisSampahId } },
-      data: { terisiKg: totalKg },
+      data: { terisiKg: totalKg, reservasiKg: reserved.get(key) ?? 0 },
     });
   }
 
@@ -365,7 +366,11 @@ async function main(): Promise<void> {
   console.log('Seed lengkap Sort Depot selesai: 6 jenis, 4 bank, 5 warga, 18 kapasitas, 20 setoran.');
 }
 
-main()
+if (process.env.NODE_ENV === 'production' || !/_(demo|test)$/.test(new URL(process.env.DATABASE_URL!).pathname)) {
+  throw new Error('Seed hanya untuk database demo atau tes dengan akhiran _demo atau _test.');
+}
+
+prisma.$transaction(seed, { timeout: 120_000 })
   .catch((err) => {
     console.error(err);
     process.exit(1);

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import prisma from './lib/prisma';
+import { getAuthSecret } from './lib/auth';
 import { errorHandler } from './middleware/errorHandler';
 import authRoutes from './routes/auth.routes';
 import setoranRoutes from './routes/setoran.routes';
@@ -12,6 +13,7 @@ import optionsRoutes from './routes/options.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import kapasitasRoutes from './routes/kapasitas.routes';
 
+getAuthSecret();
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 

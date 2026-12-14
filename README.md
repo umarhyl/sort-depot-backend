@@ -112,14 +112,12 @@ test/
 ## Cara Menjalankan
 
 ```powershell
-npm install
-copy .env.example .env
-# Edit DATABASE_URL (pooled) & DIRECT_URL (direct) di .env untuk Neon atau PostgreSQL lokal
-npm run prisma:generate
-npm run prisma:deploy
-npm run seed
+npm ci
+# Untuk instalasi baru, salin .env.example ke .env dan isi koneksi PostgreSQL.
+# Buat nilai AUTH_SECRET yang unik untuk setiap lingkungan.
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+npm run db:setup
 npm run typecheck
-npm test
 npm run dev
 ```
 
@@ -129,7 +127,7 @@ npm run dev
 2. Di halaman **Connection Details**, salin dua URL ke `.env`:
    - **Pooled connection** -> `DATABASE_URL` (tambahkan `&pgbouncer=true&connect_timeout=15` di belakang `?sslmode=require`).
    - **Direct connection** (uncheck *Pooled*) -> `DIRECT_URL` (dipakai otomatis oleh Prisma saat migrasi).
-3. Jalankan migrasi dan seed sekaligus:
+3. Jalankan migrasi. Periksa pengajuan DIAJUKAN ganda pada warga, bank dan tanggal yang sama serta reservasi yang melebihi terisiKg sebelum migrasi. Migrasi berhenti jika ada konflik. Semua sesi lama perlu login ulang.
 
 ```powershell
 npm run db:setup
@@ -138,6 +136,14 @@ npm run db:setup
 4. Cek server aktif di `http://localhost:3000/api/health` dan koneksi database di `http://localhost:3000/api/health/db`.
 
 ---
+
+## Akun, pengujian dan deployment
+
+- Gunakan Node.js 22.18+ atau 24+. Untuk produksi gunakan NODE_ENV=production dan HTTPS. Teruskan /api dari host frontend ke Express. Batas login dan registrasi gabungan 20 permintaan per menit per IP per proses. Atur pembatasan juga di proxy jika memakai beberapa proses.
+- Untuk membuat pengurus baru, pasang STAFF_USERNAME dan STAFF_PASSWORD unik (minimal 16 karakter) di lingkungan proses lalu jalankan `npm run staff:create`. Hapus variabel setelah selesai. Akun yang sudah ada tidak ditimpa.
+- Data contoh hanya untuk basis data berakhiran _demo atau _test. Jalankan `npm run seed:demo` setelah migrasi. Kata sandi demo lama ditolak di produksi.
+- Jalankan `npm test` dengan TEST_DATABASE_URL yang menunjuk koneksi langsung ke PostgreSQL khusus berakhiran _test. Setiap eksekusi membuat skema acak, menerapkan migrasi, mengisi data contoh dan menghapus skema tersebut setelah tes.
+- Kapasitas terisi mencakup reservasi. Pengangkutan hanya dapat mengurangi stok fisik yang sudah diterima.
 
 ## Kontribusi Anggota
 
@@ -152,7 +158,7 @@ npm run db:setup
 
 ## Bukti 3 Skenario Uji
 
-Seluruh skenario uji wajib sudah diverifikasi secara otomatis melalui `npm test` ([test/smoke.test.ts](./test/smoke.test.ts)) langsung terhadap database Neon PostgreSQL:
+Seluruh skenario uji wajib sudah diverifikasi secara otomatis melalui `npm test` ([test/smoke.test.ts](./test/smoke.test.ts)) pada skema PostgreSQL terisolasi:
 
 | Skenario Uji | Cakupan Pengujian (`npm test`) | Status |
 | :--- | :--- | :---: |

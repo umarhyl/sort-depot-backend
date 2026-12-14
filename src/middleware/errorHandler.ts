@@ -27,6 +27,15 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
 
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === 'P2002' && Array.isArray(err.meta?.target) && err.meta.target.includes('jadwalTanggal')) {
+      res.status(409).json({ error: {
+        code: 'DUPLICATE_SUBMISSION',
+        message: 'Pengajuan pada bank dan tanggal yang sama sudah tersedia.',
+        details: [],
+      } });
+      return;
+    }
+
     if (err.code === 'P2002') {
       res.status(409).json({
         error: {

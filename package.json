@@ -13,18 +13,23 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
-    "db:setup": "prisma migrate deploy && tsx prisma/seed.ts",
-    "seed": "tsx prisma/seed.ts",
+    "db:setup": "prisma migrate deploy",
+    "staff:create": "tsx prisma/createStaff.ts",
+    "seed:demo": "tsx prisma/seed.ts",
     "studio": "prisma studio"
-  },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.9",
-    "express": "^4.19.2"
+    "express": "^4.19.2",
+    "express-rate-limit": "^8.7.6"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.2",
+      "effect": "3.22.1"
+    }
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

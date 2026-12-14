@@ -1,4 +1,4 @@
-import { KategoriSampah, StatusSetoran } from '@prisma/client';
+import { KategoriSampah, Prisma, StatusSetoran } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { toNumber } from '../lib/format';
 import { buildSetoranWhere, SetoranListQuery } from '../lib/setoranFilter';
@@ -26,25 +26,21 @@ export async function getDashboardSummary(query: SetoranListQuery, scopedWargaId
   const filterBankSampahId =
     typeof where.bankSampahId === 'number' ? where.bankSampahId : undefined;
 
-  const [setoranRows, perStatusRaw, perKategoriRaw, kapasitasRows] = await Promise.all([
-    prisma.setoran.findMany({
-      where,
-      select: { totalBeratKg: true, totalPoin: true, status: true },
-    }),
-    prisma.setoran.groupBy({
-      by: ['status'],
-      where,
-      _count: { _all: true },
-      _sum: { totalBeratKg: true },
-    }),
-    prisma.detailSetoran.findMany({
-      where: { setoran: where },
-      select: {
-        beratKg: true,
-        subtotalPoin: true,
-        jenisSampah: { select: { kategori: true } },
-      },
-    }),
+  const statuses = prisma.setoran.groupBy({
+    by: ['status'],
+    where,
+    _count: { _all: true },
+    _sum: { totalBeratKg: true, totalPoin: true },
+  });
+  const details = prisma.detailSetoran.groupBy({
+    by: ['jenisSampahId'],
+    where: { setoran: where },
+    _sum: { beratKg: true, subtotalPoin: true },
+  });
+  const [perStatusRaw, perJenis, jenisRows, kapasitasRows] = await prisma.$transaction([
+    statuses,
+    details,
+    prisma.jenisSampah.findMany({ select: { id: true, kategori: true } }),
     prisma.kapasitasBankSampah.findMany({
       where: filterBankSampahId !== undefined
         ? { bankSampahId: filterBankSampahId }
@@ -54,12 +50,11 @@ export async function getDashboardSummary(query: SetoranListQuery, scopedWargaId
         jenisSampah: { select: { nama: true, kategori: true } },
       },
     }),
-  ]);
+  ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
-  const totalSetoran = setoranRows.length;
-  const totalBeratKg = Number(setoranRows.reduce((sum, s) => sum + toNumber(s.totalBeratKg), 0).toFixed(2));
-  const totalPoin = setoranRows.reduce((sum, s) => sum + s.totalPoin, 0);
-  const menungguVerifikasi = setoranRows.filter((s) => s.status === 'DIAJUKAN').length;
+  const totalSetoran = perStatusRaw.reduce((sum, row) => sum + row._count._all, 0);
+  const totalBeratKg = Number(perStatusRaw.reduce((sum, row) => sum + toNumber(row._sum.totalBeratKg), 0).toFixed(2));
+  const totalPoin = perStatusRaw.reduce((sum, row) => sum + (row._sum.totalPoin ?? 0), 0);
 
   const perStatusMap = new Map<StatusSetoran, { jumlah: number; totalBeratKg: number }>();
   for (const row of perStatusRaw) {
@@ -68,6 +63,7 @@ export async function getDashboardSummary(query: SetoranListQuery, scopedWargaId
       totalBeratKg: Number(toNumber(row._sum.totalBeratKg).toFixed(2)),
     });
   }
+  const menungguVerifikasi = perStatusMap.get('DIAJUKAN')?.jumlah ?? 0;
   const perStatus = ALL_STATUS.map((status) => {
     const found = perStatusMap.get(status);
     return {
@@ -78,11 +74,12 @@ export async function getDashboardSummary(query: SetoranListQuery, scopedWargaId
   });
 
   const perKategoriMap = new Map<KategoriSampah, { totalBeratKg: number; totalPoin: number }>();
-  for (const row of perKategoriRaw) {
-    const kategori = row.jenisSampah.kategori;
+  const categories = new Map(jenisRows.map((jenis) => [jenis.id, jenis.kategori]));
+  for (const row of perJenis) {
+    const kategori = categories.get(row.jenisSampahId)!;
     const acc = perKategoriMap.get(kategori) ?? { totalBeratKg: 0, totalPoin: 0 };
-    acc.totalBeratKg += toNumber(row.beratKg);
-    acc.totalPoin += row.subtotalPoin;
+    acc.totalBeratKg += toNumber(row._sum.beratKg);
+    acc.totalPoin += row._sum.subtotalPoin ?? 0;
     perKategoriMap.set(kategori, acc);
   }
   const perKategori = ALL_KATEGORI.map((kategori) => {
@@ -107,6 +104,7 @@ export async function getDashboardSummary(query: SetoranListQuery, scopedWargaId
         kategori: row.jenisSampah.kategori,
         kapasitasMaksKg,
         terisiKg,
+        reservasiKg: toNumber(row.reservasiKg),
         sisaKg: Number((kapasitasMaksKg - terisiKg).toFixed(2)),
         persenTerisi: kapasitasMaksKg > 0 ? Math.round((terisiKg / kapasitasMaksKg) * 100) : 0,
       };

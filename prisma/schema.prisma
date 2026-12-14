@@ -36,6 +36,7 @@ enum UserRole {
 }
 
 model User {
+  sessions     Session[]
   id           Int      @id @default(autoincrement())
   username     String   @unique
   passwordHash String
@@ -44,6 +45,15 @@ model User {
   wargaId      Int?     @unique
   createdAt    DateTime @default(now())
   warga        Warga?   @relation(fields: [wargaId], references: [id], onDelete: SetNull)
+}
+
+model Session {
+  digest    String   @id
+  userId    Int
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
 }
 
 model Warga {
@@ -86,6 +96,7 @@ model KapasitasBankSampah {
   bankSampahId    Int
   jenisSampahId   Int
   kapasitasMaksKg Decimal     @db.Decimal(10, 2)
+  reservasiKg     Decimal     @default(0) @db.Decimal(10, 2)
   terisiKg        Decimal     @default(0) @db.Decimal(10, 2)
   updatedAt       DateTime    @updatedAt
   bankSampah      BankSampah  @relation(fields: [bankSampahId], references: [id], onDelete: Restrict)

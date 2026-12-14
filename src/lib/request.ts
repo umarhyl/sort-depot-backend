@@ -25,10 +25,10 @@ export function parsePositiveInt(value: unknown, fieldName: string): number {
   return num;
 }
 
-export function parsePositiveNumber(value: unknown, fieldName: string): number {
+export function parsePositiveNumber(value: unknown, fieldName: string, code = 'VALIDATION_ERROR'): number {
   const num = toFiniteNumber(value);
-  if (!Number.isFinite(num) || num <= 0) {
-    throw new AppError(400, 'VALIDATION_ERROR', `${fieldName} harus berupa angka lebih dari 0.`);
+  if (!Number.isFinite(num) || num <= 0 || num >= 1e8 || Number(num.toFixed(2)) !== num) {
+    throw new AppError(400, code, `${fieldName} harus 0,01–99.999.999,99 kg dengan maksimal dua desimal.`);
   }
   return num;
 }
@@ -49,19 +49,4 @@ export function parseRequiredString(value: unknown, fieldName: string): string {
     throw new AppError(400, 'VALIDATION_ERROR', `${fieldName} wajib diisi.`);
   }
   return value.trim();
-}
-
-export function resolveAktor(req: Request, fallback: AktorRole): AktorRole {
-  const raw =
-    typeof req.body?.aktor === 'string'
-      ? req.body.aktor
-      : req.header('X-Actor-Role');
-
-  if (typeof raw === 'string') {
-    const normalized = raw.trim().toLowerCase();
-    if (normalized === 'warga') return 'Warga';
-    if (normalized === 'pengurus') return 'Pengurus';
-  }
-
-  return fallback;
 }

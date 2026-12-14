@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { UserRole } from '@prisma/client';
-import { extractTokenFromRequest, verifyAuthToken } from '../lib/auth';
+import prisma from '../lib/prisma';
+import { extractTokenFromRequest, sessionDigest } from '../lib/auth';
 import { AppError } from './errorHandler';
 
 export interface AuthenticatedUser {
@@ -26,20 +27,21 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
     return;
   }
 
-  const payload = verifyAuthToken(token);
-  if (!payload) {
-    next(new AppError(401, 'UNAUTHORIZED', 'Sesi login sudah berakhir atau tidak valid. Silakan login ulang.'));
-    return;
-  }
-
-  req.user = {
-    userId: payload.userId,
-    username: payload.username,
-    nama: payload.nama,
-    role: payload.role,
-    wargaId: payload.wargaId ?? null,
-  };
-  next();
+  prisma.session.findUnique({
+    where: { digest: sessionDigest(token) },
+    select: {
+      expiresAt: true,
+      user: { select: { id: true, username: true, nama: true, role: true, wargaId: true } },
+    },
+  }).then((session) => {
+    if (!session || session.expiresAt <= new Date()) {
+      next(new AppError(401, 'UNAUTHORIZED', 'Sesi berakhir. Silakan login ulang.'));
+      return;
+    }
+    const { id, ...profile } = session.user;
+    req.user = { userId: id, ...profile };
+    next();
+  }).catch(next);
 }
 
 export function requireRole(...roles: UserRole[]) {

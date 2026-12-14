@@ -41,6 +41,7 @@ async function loadSetoranUntukAksi(
   id: number,
   includeDetail: boolean
 ): Promise<SetoranUntukAksi | SetoranUntukAksiWithDetail> {
+  await tx.$queryRaw`SELECT id FROM "Setoran" WHERE id = ${id} FOR UPDATE`;
   const baseSelect = {
     id: true,
     status: true,
@@ -90,7 +91,8 @@ async function tambahTerisiKgAtomic(
 ): Promise<number> {
   const result = await tx.$executeRaw`
     UPDATE "KapasitasBankSampah"
-    SET "terisiKg" = "terisiKg" + ${beratKg}::numeric, "updatedAt" = NOW()
+    SET "terisiKg" = "terisiKg" + ${beratKg}::numeric,
+        "reservasiKg" = "reservasiKg" + ${beratKg}::numeric, "updatedAt" = NOW()
     WHERE "bankSampahId" = ${bankSampahId}
       AND "jenisSampahId" = ${jenisSampahId}
       AND ("terisiKg" + ${beratKg}::numeric) <= "kapasitasMaksKg"
@@ -104,10 +106,10 @@ async function kurangTerisiKgAtomic(
   jenisSampahId: number,
   beratKg: number
 ): Promise<number> {
-  // Clamp ke 0 agar pembatalan tetap aman walau gudang sempat diangkut sebagian
   const result = await tx.$executeRaw`
     UPDATE "KapasitasBankSampah"
-    SET "terisiKg" = GREATEST(0, "terisiKg" - ${beratKg}::numeric), "updatedAt" = NOW()
+    SET "terisiKg" = "terisiKg" - ${beratKg}::numeric,
+        "reservasiKg" = "reservasiKg" - ${beratKg}::numeric, "updatedAt" = NOW()
     WHERE "bankSampahId" = ${bankSampahId}
       AND "jenisSampahId" = ${jenisSampahId}
   `;
@@ -260,6 +262,13 @@ export async function completeSetoran(id: number, aktor: AktorRole) {
       );
     }
 
+    await tx.$executeRaw`
+      UPDATE "KapasitasBankSampah" k
+      SET "reservasiKg" = k."reservasiKg" - d."beratKg", "updatedAt" = NOW()
+      FROM "DetailSetoran" d
+      WHERE d."setoranId" = ${id} AND k."bankSampahId" = ${setoran.bankSampahId}
+        AND k."jenisSampahId" = d."jenisSampahId"
+    `;
     await tx.warga.update({
       where: { id: setoran.wargaId },
       data: { saldoPoin: { increment: setoran.totalPoin } },
@@ -303,7 +312,7 @@ export async function cancelSetoran(id: number, alasanRaw: unknown, aktor: Aktor
       );
     }
 
-    // Kurangi kembali terisiKg (urut jenisSampahId asc, clamp ke 0 jika sempat diangkut)
+    // Kurangi kembali terisiKg (urut jenisSampahId asc)
     for (const detail of setoran.detailSetoran) {
       const affected = await kurangTerisiKgAtomic(
         tx,

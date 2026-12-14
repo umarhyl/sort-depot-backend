@@ -64,7 +64,7 @@ export async function listSetoranHandler(req: Request, res: Response): Promise<v
         bankSampah: { select: { id: true, nama: true } },
         _count: { select: { detailSetoran: true } },
       },
-      orderBy: { [sortBy]: sortOrder },
+      orderBy: [{ [sortBy]: sortOrder }, { id: sortOrder }],
       skip: (page - 1) * limit,
       take: limit,
     }),

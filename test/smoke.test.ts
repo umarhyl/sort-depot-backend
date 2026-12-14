@@ -1,3 +1,4 @@
+import './setup';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Request, Response } from 'express';
@@ -9,7 +10,6 @@ import {
   parseDateOnly,
   parsePositiveInt,
   parsePositiveNumber,
-  resolveAktor,
 } from '../src/lib/request';
 import { AppError } from '../src/middleware/errorHandler';
 
@@ -75,20 +75,19 @@ test('HTTP smoke: /api/health mengembalikan 200 dan route tidak dikenal mengemba
       headers: {
         Origin: 'http://localhost:5173',
         'Access-Control-Request-Method': 'POST',
-        'Access-Control-Request-Headers': 'Content-Type, X-Actor-Role',
+        'Access-Control-Request-Headers': 'Content-Type',
       },
     });
     assert.equal(preflightRes.status, 204);
     assert.equal(preflightRes.headers.get('access-control-allow-origin'), 'http://localhost:5173');
     const allowedHeaders = (preflightRes.headers.get('access-control-allow-headers') || '').toLowerCase();
-    assert.ok(allowedHeaders.includes('x-actor-role'));
     assert.ok(allowedHeaders.includes('content-type'));
   } finally {
     server.close();
   }
 });
 
-test('request helpers: validasi angka, tanggal, aktor, dan asyncHandler', async () => {
+test('request helpers: validasi angka, tanggal, dan asyncHandler', async () => {
   assert.equal(parsePositiveInt('5', 'id'), 5);
   assert.throws(() => parsePositiveInt('0', 'id'), AppError);
   assert.throws(() => parsePositiveInt('1.5', 'id'), AppError);
@@ -103,22 +102,14 @@ test('request helpers: validasi angka, tanggal, aktor, dan asyncHandler', async 
   assert.throws(() => parseDateOnly('2026-02-30', 'jadwalTanggal'), AppError);
   assert.throws(() => parseDateOnly('03-12-2026', 'jadwalTanggal'), AppError);
 
-  const mockReq = (body: Record<string, unknown>, headerVal?: string) =>
-    ({
-      body,
-      header: (name: string) => (name.toLowerCase() === 'x-actor-role' ? headerVal : undefined),
-    }) as unknown as Request;
-
-  assert.equal(resolveAktor(mockReq({ aktor: 'warga' }), 'Pengurus'), 'Warga');
-  assert.equal(resolveAktor(mockReq({}, 'PENGURUS'), 'Warga'), 'Pengurus');
-  assert.equal(resolveAktor(mockReq({}, 'unknown'), 'Pengurus'), 'Pengurus');
-
+  assert.throws(() => parsePositiveNumber(0.004, 'beratKg'), AppError);
+  assert.equal(parsePositiveNumber(0.29, 'beratKg'), 0.29);
   let caught: unknown = null;
   const boom = new Error('async boom');
   const wrapped = asyncHandler(async () => {
     throw boom;
   });
-  await wrapped(mockReq({}), {} as Response, (err?: unknown) => {
+  await wrapped({} as Request, {} as Response, (err?: unknown) => {
     caught = err;
   });
   assert.equal(caught, boom);
@@ -198,7 +189,7 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     // 5. POST valid -> 201 Created
     const createRes = await apiFetch(`${baseUrl}/api/setoran`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Warga' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         wargaId: warga.id,
         bankSampahId: bankAktif.id,
@@ -442,7 +433,7 @@ test('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin
   try {
     const createRes = await apiFetch(`${baseUrl}/api/setoran`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Warga' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         wargaId: warga.id,
         bankSampahId: bank.id,
@@ -465,8 +456,7 @@ test('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin
 
     const approveRes = await apiFetch(`${baseUrl}/api/setoran/${createdId}/approve`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Pengurus' },
-      body: JSON.stringify({ aktor: 'Pengurus' }),
+      headers: { 'Content-Type': 'application/json' },
     });
     assert.equal(approveRes.status, 200);
     const approved = (await approveRes.json()) as { data: { status: string } };
@@ -481,8 +471,7 @@ test('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin
 
     const completeRes = await apiFetch(`${baseUrl}/api/setoran/${createdId}/complete`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Pengurus' },
-      body: JSON.stringify({ aktor: 'Pengurus' }),
+      headers: { 'Content-Type': 'application/json' },
     });
     assert.equal(completeRes.status, 200);
     const completed = (await completeRes.json()) as {
@@ -543,7 +532,6 @@ test('Negative case rollback: kapasitas 1 item kurang membatalkan seluruh peruba
     const approveRes = await apiFetch(`${baseUrl}/api/setoran/${kandidat.id}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ aktor: 'Pengurus' }),
     });
     assert.equal(approveRes.status, 400);
     const errBody = (await approveRes.json()) as {
@@ -596,15 +584,6 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
   const createdIds: number[] = [];
 
   try {
-    // Pastikan bersih dari sisa test jika run sebelumnya terputus
-    await prisma.setoran.deleteMany({
-      where: {
-        jadwalTanggal: {
-          in: [new Date('2026-12-29T00:00:00.000Z'), new Date('2026-12-30T00:00:00.000Z')],
-        },
-      },
-    });
-
     const postSetoran = async (wargaId: number, jadwalTanggal: string, jenisSampahId: number, beratKg: number) => {
       const res = await apiFetch(`${baseUrl}/api/setoran`, {
         method: 'POST',
@@ -622,6 +601,22 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
       createdIds.push(body.data.id);
       return body.data.id;
     };
+
+    const submit = () => apiFetch(`${baseUrl}/api/setoran`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        wargaId: wargaList[0].id, bankSampahId: bank.id, metode: 'ANTAR_SENDIRI',
+        jadwalTanggal: '2026-12-28', items: [{ jenisSampahId: pet.id, beratKg: 2 }],
+      }),
+    });
+    const concurrent = await Promise.all([submit(), submit()]);
+    assert.deepEqual(concurrent.map((res) => res.status).sort(), [201, 409]);
+    for (const response of concurrent) {
+      const result = await response.json();
+      if (response.ok) createdIds.push(result.data.id);
+      else assert.equal(result.error.code, 'DUPLICATE_SUBMISSION');
+    }
 
     const s1 = await postSetoran(wargaList[0].id, '2026-12-29', pet.id, 1);
 
@@ -647,8 +642,10 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     assert.equal(warga0After.saldoPoin, saldo0Before + pet.poinPerKg);
 
     // 4. Race condition lintas setoran: sisa jelantah = 4 kg, dua setoran masing-masing 3 kg di-approve paralel
-    const s2 = await postSetoran(wargaList[1].id, '2026-12-29', jelantah.id, 3);
-    const s3 = await postSetoran(wargaList[2].id, '2026-12-29', jelantah.id, 3);
+    const [s2, s3] = await Promise.all([
+      postSetoran(wargaList[1].id, '2026-12-29', jelantah.id, 3),
+      postSetoran(wargaList[2].id, '2026-12-29', jelantah.id, 3),
+    ]);
     const [race1, race2] = await Promise.all([
       apiFetch(`${baseUrl}/api/setoran/${s2}/approve`, { method: 'POST' }),
       apiFetch(`${baseUrl}/api/setoran/${s3}/approve`, { method: 'POST' }),
@@ -695,24 +692,27 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     const angkutBody = (await okAngkut.json()) as { data: { terisiKg: number } };
     assert.equal(angkutBody.data.terisiKg, Number(kapJelantahBefore.terisiKg) - 1);
 
-    // 7. Cancel setelah sebagian gudang sempat diangkut -> terisiKg aman ter-clamp ke 0 (tidak diam-diam terlewat)
+    // Reservasi tidak bisa diangkut meskipun seluruh gudang dipilih.
     const s4 = await postSetoran(wargaList[1].id, '2026-12-30', pet.id, 3);
     const approveS4 = await apiFetch(`${baseUrl}/api/setoran/${s4}/approve`, { method: 'POST' });
     assert.equal(approveS4.status, 200);
-    await prisma.kapasitasBankSampah.update({
-      where: { id: kapPetBefore.id },
-      data: { terisiKg: 1 },
+    const pickup = await apiFetch(`${baseUrl}/api/kapasitas/${kapPetBefore.id}/angkut`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ beratAngkutKg: Number(kapPetBefore.terisiKg) + 4 }),
     });
+    assert.equal(pickup.status, 400);
     const cancelS4 = await apiFetch(`${baseUrl}/api/setoran/${s4}/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ alasan: 'Uji clamp kapasitas saat cancel' }),
+      body: JSON.stringify({ alasan: 'Uji pelepasan reservasi' }),
     });
     assert.equal(cancelS4.status, 200);
-    const kapPetAfterClamp = await prisma.kapasitasBankSampah.findUniqueOrThrow({
+    const kapPetAfterCancel = await prisma.kapasitasBankSampah.findUniqueOrThrow({
       where: { id: kapPetBefore.id },
     });
-    assert.equal(Number(kapPetAfterClamp.terisiKg), 0);
+    assert.equal(Number(kapPetAfterCancel.terisiKg), Number(kapPetBefore.terisiKg) + 1);
+    assert.equal(Number(kapPetAfterCancel.reservasiKg), Number(kapPetBefore.reservasiKg));
   } finally {
     if (createdIds.length > 0) {
       await prisma.setoran.deleteMany({ where: { id: { in: createdIds } } });
@@ -869,8 +869,9 @@ test('Auth & RBAC: login, register warga, 401/403 isolation, dan logout', async 
     registeredWargaId = regBody.data.user.wargaId;
 
     // 8. Logout clears cookie
-    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST' });
+    const logoutRes = await wargaFetch(`${baseUrl}/api/auth/logout`, { method: 'POST' });
     assert.equal(logoutRes.status, 200);
+    assert.equal((await wargaFetch(`${baseUrl}/api/auth/me`)).status, 401);
     assert.match(logoutRes.headers.get('set-cookie') || '', /sd_token=;/);
   } finally {
     if (registeredUserId) {
@@ -881,5 +882,50 @@ test('Auth & RBAC: login, register warga, 401/403 isolation, dan logout', async 
     }
     await prisma.$disconnect();
     server.close();
+  }
+});
+
+test('Concurrent edit and approval reserve the committed weight', async () => {
+  const { createSetoran, updateSetoran } = await import('../src/services/setoran.service');
+  const { approveSetoran, cancelSetoran } = await import('../src/services/setoranTransaction.service');
+  const slot = await prisma.kapasitasBankSampah.findFirstOrThrow({
+    where: { bankSampah: { aktif: true }, kapasitasMaksKg: { gte: 100 } },
+  });
+  const warga = await prisma.warga.findFirstOrThrow();
+  const input = {
+    wargaId: warga.id,
+    bankSampahId: slot.bankSampahId,
+    metode: 'ANTAR_SENDIRI',
+    jadwalTanggal: '2027-01-01',
+    items: [{ jenisSampahId: slot.jenisSampahId, beratKg: 1 }],
+  };
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const ticket = await createSetoran(input, 'Pengurus');
+      try {
+        const [approval, edit] = await Promise.allSettled([
+          approveSetoran(ticket.id, 'Pengurus'),
+          updateSetoran(ticket.id, {
+            ...input, items: [{ jenisSampahId: slot.jenisSampahId, beratKg: 2 }],
+          }, 'Pengurus'),
+        ]);
+        assert.equal(approval.status, 'fulfilled');
+        if (edit.status === 'rejected') {
+          assert.equal((edit.reason as AppError).code, 'INVALID_STATUS_TRANSITION');
+        }
+        const stored = await prisma.setoran.findUniqueOrThrow({ where: { id: ticket.id } });
+        const capacity = await prisma.kapasitasBankSampah.findUniqueOrThrow({ where: { id: slot.id } });
+        assert.equal(Number(capacity.terisiKg) - Number(slot.terisiKg), Number(stored.totalBeratKg));
+        assert.equal(Number(capacity.reservasiKg) - Number(slot.reservasiKg), Number(stored.totalBeratKg));
+        await cancelSetoran(ticket.id, 'Concurrent regression cleanup', 'Pengurus');
+      } finally {
+        await prisma.setoran.delete({ where: { id: ticket.id } });
+      }
+    }
+  } finally {
+    await prisma.kapasitasBankSampah.update({
+      where: { id: slot.id }, data: { terisiKg: slot.terisiKg, reservasiKg: slot.reservasiKg },
+    });
+    await prisma.$disconnect();
   }
 });
