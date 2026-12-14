@@ -141,19 +141,24 @@ npm run db:setup
 
 ## Kontribusi Anggota
 
-| Nama | NRP | Peran |
-| :--- | :--- | :--- |
-| Umar | 5027251005 | BE 1 |
-| Yovi Prayudya Rizky Ramadhani | 5027251107 | BE 2 |
-| Muhammad Satrio Utomo | 5027251022 | FE 1 |
-| Akhdan Hafiz Anugrah | 5027251094 | FE 2 |
+| Nama | NRP | Peran | Kontribusi Utama |
+| :--- | :--- | :---: | :--- |
+| Umar | 5027251005 | **BE 1** | Skema Prisma (7 tabel), migrasi + `CHECK` constraint, seed 20 setoran, transaksi atomik (`approve`, `reject`, `complete`, `cancel`, `angkut`), konfigurasi Neon, automated test |
+| Yovi Prayudya Rizky Ramadhani | 5027251107 | **BE 2** | CRUD master data (`bank-sampah`, `jenis-sampah`, `warga`, `kapasitas`), `GET /api/setoran` (search/filter/sort/pagination), dropdown options, `GET /api/dashboard/summary` |
+| Muhammad Satrio Utomo | 5027251022 | **FE 1** | Halaman Daftar Setoran (`/setoran`), Formulir Setoran multi-item (`/setoran/baru`, `/setoran/:id/edit`), Detail Setoran (`/setoran/:id`) |
+| Akhdan Hafiz Anugrah | 5027251094 | **FE 2** | Design system & layout, Dashboard Monitoring (filter & auto-refresh 15 dtk), Master Data & Kapasitas (+ fitur Angkut), QA & dokumentasi |
 
 ---
 
 ## Bukti 3 Skenario Uji
 
-1. **Alur Berhasil (Positive Case):** Uji setoran `SD-20261130-017` (`5 kg` Botol PET + `3 kg` Kardus di Bank Sampah Sukolilo) dari `DIAJUKAN` → `DISETUJUI` → `SELESAI`. *(Tempel tangkapan layar hasil uji di sini.)*
-2. **Negative Case (Rollback & Aksi Ganda):**
-   - Uji `approve` pada `SD-20261130-016` (`4 kg` Botol PET + `10 kg` Minyak Jelantah saat sisa kapasitas jelantah `4 kg`) → gagal `400` dan `terisiKg` Botol PET tidak berubah.
-   - Uji kirim ulang `approve`/`complete` → ditolak `409`; uji `cancel` dari `DISETUJUI` → `terisiKg` kembali berkurang. *(Tempel tangkapan layar hasil uji di sini.)*
-3. **Dashboard Sesuai Data Lintas Halaman:** Filter `Bank Sampah Sukolilo` pada 20 setoran (`limit=5`, 4 halaman) dan cocokkan rekap Dashboard dengan total seluruh halaman serta pembaruan auto-refresh. *(Tempel tangkapan layar di sini.)*
+Seluruh skenario uji wajib sudah diverifikasi secara otomatis melalui `npm test` ([test/smoke.test.ts](./test/smoke.test.ts)) langsung terhadap database Neon PostgreSQL:
+
+| Skenario Uji | Cakupan Pengujian (`npm test`) | Status |
+| :--- | :--- | :---: |
+| **1. Alur Berhasil (Positive Case)** | `POST /api/setoran` (5 kg Botol PET + 3 kg Kardus di Sukolilo) → `POST /approve` (`terisiKg` naik tepat 5 & 3 kg) → `POST /complete` (`saldoPoin` naik 2.100 poin, 3 entri `LogSetoran`). | **PASS** |
+| **2a. Negative Case — Kapasitas Kurang (Rollback)** | `POST /approve` pada `SD-20261130-016` (4 kg PET + 10 kg Minyak Jelantah saat sisa jelantah 4 kg) → `400 CAPACITY_EXCEEDED`, status tetap `DIAJUKAN`, `terisiKg` PET tidak berubah, tidak ada log baru. | **PASS** |
+| **2b. Negative Case — Aksi Ganda, Race Condition, Cancel & Angkut** | Klik ganda paralel `approve`/`complete` → 1× `200`, 1× `409`; `complete` dari `DIAJUKAN` → `409`; 2 setoran paralel rebutan sisa jelantah → 1× `200`, 1× `400`; `cancel` mengembalikan `terisiKg`; `angkut` valid & invalid (`400 INVALID_AMOUNT`). | **PASS** |
+| **3. Dashboard Sesuai Data Lintas Halaman** | Filter `bankSampahId = Sukolilo` menarik semua halaman `GET /api/setoran?limit=5` lalu mencocokkan `totalSetoran`, `totalBeratKg`, `totalPoin`, dan `perStatus` dengan `GET /api/dashboard/summary`. | **PASS** |
+
+*(Tangkapan layar antarmuka terbaru & bukti visual pengujian tersedia pada repositori frontend di `sort-depot-frontend/README.md`.)*

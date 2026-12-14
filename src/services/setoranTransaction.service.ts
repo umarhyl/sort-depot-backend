@@ -104,12 +104,12 @@ async function kurangTerisiKgAtomic(
   jenisSampahId: number,
   beratKg: number
 ): Promise<number> {
+  // Clamp ke 0 agar pembatalan tetap aman walau gudang sempat diangkut sebagian
   const result = await tx.$executeRaw`
     UPDATE "KapasitasBankSampah"
-    SET "terisiKg" = "terisiKg" - ${beratKg}::numeric, "updatedAt" = NOW()
+    SET "terisiKg" = GREATEST(0, "terisiKg" - ${beratKg}::numeric), "updatedAt" = NOW()
     WHERE "bankSampahId" = ${bankSampahId}
       AND "jenisSampahId" = ${jenisSampahId}
-      AND "terisiKg" >= ${beratKg}::numeric
   `;
   return result;
 }
@@ -122,6 +122,15 @@ export async function approveSetoran(id: number, aktor: AktorRole) {
       throw new AppError(500, 'INTERNAL_SERVER_ERROR', 'Gagal memuat detail setoran.');
     }
     const setoran: SetoranUntukAksiWithDetail = loaded;
+
+    // Cek status sebelum bankSampah.aktif agar status final selalu mengembalikan 409
+    if (setoran.status !== 'DIAJUKAN') {
+      throw new AppError(
+        409,
+        'INVALID_STATUS_TRANSITION',
+        `Setoran berstatus ${setoran.status} tidak dapat disetujui.`
+      );
+    }
 
     if (!setoran.bankSampah.aktif) {
       throw new AppError(
@@ -294,14 +303,21 @@ export async function cancelSetoran(id: number, alasanRaw: unknown, aktor: Aktor
       );
     }
 
-    // Kurangi kembali terisiKg (urut jenisSampahId asc, guard terisiKg >= berat)
+    // Kurangi kembali terisiKg (urut jenisSampahId asc, clamp ke 0 jika sempat diangkut)
     for (const detail of setoran.detailSetoran) {
-      await kurangTerisiKgAtomic(
+      const affected = await kurangTerisiKgAtomic(
         tx,
         setoran.bankSampahId,
         detail.jenisSampahId,
         toNumber(detail.beratKg)
       );
+      if (affected === 0) {
+        throw new AppError(
+          409,
+          'CAPACITY_NOT_FOUND',
+          `Slot kapasitas untuk ${detail.jenisSampah.nama} di ${setoran.bankSampah.nama} tidak ditemukan.`
+        );
+      }
     }
 
     await tx.logSetoran.create({

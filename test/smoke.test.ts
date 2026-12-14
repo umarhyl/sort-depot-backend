@@ -559,7 +559,11 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
   try {
     // Pastikan bersih dari sisa test jika run sebelumnya terputus
     await prisma.setoran.deleteMany({
-      where: { jadwalTanggal: new Date('2026-12-29T00:00:00.000Z') },
+      where: {
+        jadwalTanggal: {
+          in: [new Date('2026-12-29T00:00:00.000Z'), new Date('2026-12-30T00:00:00.000Z')],
+        },
+      },
     });
 
     const postSetoran = async (wargaId: number, jadwalTanggal: string, jenisSampahId: number, beratKg: number) => {
@@ -626,7 +630,16 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     });
     assert.equal(Number(kapJelantahAfterCancel.terisiKg), Number(kapJelantahBefore.terisiKg));
 
-    // 6. Angkut gudang: melebihi terisiKg -> 400 INVALID_AMOUNT; nilai valid -> 200
+    // 6. Angkut gudang: input non-angka (boolean) & melebihi terisiKg -> 400 INVALID_AMOUNT; nilai valid -> 200
+    const boolAngkut = await fetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ beratAngkutKg: true }),
+    });
+    assert.equal(boolAngkut.status, 400);
+    const boolAngkutBody = (await boolAngkut.json()) as { error: { code: string } };
+    assert.equal(boolAngkutBody.error.code, 'INVALID_AMOUNT');
+
     const badAngkut = await fetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -642,6 +655,25 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     assert.equal(okAngkut.status, 200);
     const angkutBody = (await okAngkut.json()) as { data: { terisiKg: number } };
     assert.equal(angkutBody.data.terisiKg, Number(kapJelantahBefore.terisiKg) - 1);
+
+    // 7. Cancel setelah sebagian gudang sempat diangkut -> terisiKg aman ter-clamp ke 0 (tidak diam-diam terlewat)
+    const s4 = await postSetoran(wargaList[1].id, '2026-12-30', pet.id, 3);
+    const approveS4 = await fetch(`${baseUrl}/api/setoran/${s4}/approve`, { method: 'POST' });
+    assert.equal(approveS4.status, 200);
+    await prisma.kapasitasBankSampah.update({
+      where: { id: kapPetBefore.id },
+      data: { terisiKg: 1 },
+    });
+    const cancelS4 = await fetch(`${baseUrl}/api/setoran/${s4}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alasan: 'Uji clamp kapasitas saat cancel' }),
+    });
+    assert.equal(cancelS4.status, 200);
+    const kapPetAfterClamp = await prisma.kapasitasBankSampah.findUniqueOrThrow({
+      where: { id: kapPetBefore.id },
+    });
+    assert.equal(Number(kapPetAfterClamp.terisiKg), 0);
   } finally {
     if (createdIds.length > 0) {
       await prisma.setoran.deleteMany({ where: { id: { in: createdIds } } });

@@ -7,7 +7,12 @@ import { AppError } from '../middleware/errorHandler';
  * WHERE "terisiKg" >= beratAngkutKg agar tidak pernah negatif / race.
  */
 export async function angkutKapasitas(id: number, beratAngkutKgRaw: unknown) {
-  const beratAngkutKg = Number(beratAngkutKgRaw);
+  const beratAngkutKg =
+    typeof beratAngkutKgRaw === 'number'
+      ? beratAngkutKgRaw
+      : typeof beratAngkutKgRaw === 'string' && beratAngkutKgRaw.trim() !== ''
+        ? Number(beratAngkutKgRaw)
+        : NaN;
   if (!Number.isFinite(beratAngkutKg) || beratAngkutKg <= 0) {
     throw new AppError(400, 'INVALID_AMOUNT', 'beratAngkutKg harus berupa angka lebih dari 0.');
   }

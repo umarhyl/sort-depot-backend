@@ -1,4 +1,4 @@
-import { KategoriSampah, Prisma, StatusSetoran } from '@prisma/client';
+import { KategoriSampah, StatusSetoran } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { toNumber } from '../lib/format';
 import { buildSetoranWhere, SetoranListQuery } from '../lib/setoranFilter';
