@@ -3,6 +3,7 @@ import express, { Request, Response } from 'express';
 import cors from 'cors';
 import prisma from './lib/prisma';
 import { errorHandler } from './middleware/errorHandler';
+import authRoutes from './routes/auth.routes';
 import setoranRoutes from './routes/setoran.routes';
 import wargaRoutes from './routes/warga.routes';
 import bankSampahRoutes from './routes/bankSampah.routes';
@@ -14,9 +15,15 @@ import kapasitasRoutes from './routes/kapasitas.routes';
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
+const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
+    credentials: true,
   })
 );
 app.use(express.json());
@@ -51,6 +58,7 @@ app.get('/api/health/db', async (_req: Request, res: Response) => {
 });
 
 // Daftarkan route bisnis di sini:
+app.use('/api/auth', authRoutes);
 app.use('/api/setoran', setoranRoutes);
 app.use('/api/warga', wargaRoutes);
 app.use('/api/bank-sampah', bankSampahRoutes);

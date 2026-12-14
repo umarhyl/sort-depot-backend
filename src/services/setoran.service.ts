@@ -276,14 +276,22 @@ export async function createSetoran(input: SetoranMutationInput, aktor: AktorRol
   });
 }
 
-export async function updateSetoran(id: number, input: SetoranMutationInput, aktor: AktorRole) {
+export async function updateSetoran(
+  id: number,
+  input: SetoranMutationInput,
+  aktor: AktorRole,
+  expectedWargaId?: number
+) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.setoran.findUnique({
       where: { id },
-      select: { id: true, status: true },
+      select: { id: true, status: true, wargaId: true },
     });
     if (!existing) {
       throw new AppError(404, 'NOT_FOUND', `Setoran dengan ID ${id} tidak ditemukan.`);
+    }
+    if (expectedWargaId !== undefined && existing.wargaId !== expectedWargaId) {
+      throw new AppError(403, 'FORBIDDEN', 'Anda tidak memiliki izin mengubah tiket setoran milik warga lain.');
     }
     if (existing.status !== 'DIAJUKAN') {
       throw new AppError(
@@ -335,14 +343,17 @@ export async function updateSetoran(id: number, input: SetoranMutationInput, akt
   });
 }
 
-export async function deleteSetoran(id: number) {
+export async function deleteSetoran(id: number, expectedWargaId?: number) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.setoran.findUnique({
       where: { id },
-      select: { id: true, status: true },
+      select: { id: true, status: true, wargaId: true },
     });
     if (!existing) {
       throw new AppError(404, 'NOT_FOUND', `Setoran dengan ID ${id} tidak ditemukan.`);
+    }
+    if (expectedWargaId !== undefined && existing.wargaId !== expectedWargaId) {
+      throw new AppError(403, 'FORBIDDEN', 'Anda tidak memiliki izin menghapus tiket setoran milik warga lain.');
     }
     if (existing.status !== 'DIAJUKAN') {
       throw new AppError(

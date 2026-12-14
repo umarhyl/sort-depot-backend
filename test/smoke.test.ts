@@ -13,6 +13,35 @@ import {
 } from '../src/lib/request';
 import { AppError } from '../src/middleware/errorHandler';
 
+async function loginForTest(
+  baseUrl: string,
+  username: string,
+  password: string
+): Promise<{ token: string; cookie: string; user: { id: number; role: string; wargaId: number | null } }> {
+  const res = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  assert.equal(res.status, 200);
+  const cookie = res.headers.get('set-cookie') || '';
+  const body = (await res.json()) as {
+    data: { token: string; user: { id: number; role: string; wargaId: number | null } };
+  };
+  return { token: body.data.token, cookie, user: body.data.user };
+}
+
+function makeAuthFetch(token: string) {
+  return (url: string, init: RequestInit = {}) =>
+    fetch(url, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...((init.headers as Record<string, string> | undefined) ?? {}),
+      },
+    });
+}
+
 test('format helpers: pembulatan poin dan konversi Decimal konsisten', () => {
   assert.equal(calcSubtotalPoin(5, 300), 1500);
   assert.equal(calcSubtotalPoin('1.25', 150), 188);
@@ -103,6 +132,8 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     throw new Error('Gagal mendapatkan port server pengujian.');
   }
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const { token: pengurusToken } = await loginForTest(baseUrl, 'pengurus@sortdepot.id', 'pengurus123');
+  const apiFetch = makeAuthFetch(pengurusToken);
 
   const [warga, bankAktif, bankNonaktif, jenisList, setoranDisetujui] = await Promise.all([
     prisma.warga.findFirstOrThrow({ orderBy: { id: 'asc' } }),
@@ -116,7 +147,7 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
 
   try {
     // 1. GET /api/setoran/:id pada seed DISETUJUI
-    const detailRes = await fetch(`${baseUrl}/api/setoran/${setoranDisetujui.id}`);
+    const detailRes = await apiFetch(`${baseUrl}/api/setoran/${setoranDisetujui.id}`);
     assert.equal(detailRes.status, 200);
     const detailBody = (await detailRes.json()) as {
       data: {
@@ -130,11 +161,11 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     assert.equal(typeof detailBody.data.detailSetoran[0]?.sisaKapasitasKg, 'number');
 
     // 2. GET /api/setoran/999999 -> 404
-    const notFoundRes = await fetch(`${baseUrl}/api/setoran/999999`);
+    const notFoundRes = await apiFetch(`${baseUrl}/api/setoran/999999`);
     assert.equal(notFoundRes.status, 404);
 
     // 3. POST ke bank nonaktif -> 400 VALIDATION_ERROR
-    const inactiveRes = await fetch(`${baseUrl}/api/setoran`, {
+    const inactiveRes = await apiFetch(`${baseUrl}/api/setoran`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -148,7 +179,7 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     assert.equal(inactiveRes.status, 400);
 
     // 4. POST dengan jenisSampahId duplikat -> 400 VALIDATION_ERROR
-    const dupItemRes = await fetch(`${baseUrl}/api/setoran`, {
+    const dupItemRes = await apiFetch(`${baseUrl}/api/setoran`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -165,7 +196,7 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     assert.equal(dupItemRes.status, 400);
 
     // 5. POST valid -> 201 Created
-    const createRes = await fetch(`${baseUrl}/api/setoran`, {
+    const createRes = await apiFetch(`${baseUrl}/api/setoran`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Warga' },
       body: JSON.stringify({
@@ -190,7 +221,7 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     assert.equal(createdBody.data.logSetoran[0]?.aksi, 'CREATE');
 
     // 6. POST duplikat DIAJUKAN pada warga + bank + tanggal sama -> 409 DUPLICATE_SUBMISSION
-    const dupSubmitRes = await fetch(`${baseUrl}/api/setoran`, {
+    const dupSubmitRes = await apiFetch(`${baseUrl}/api/setoran`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -206,7 +237,7 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     assert.equal(dupSubmitBody.error.code, 'DUPLICATE_SUBMISSION');
 
     // 7. PUT pada setoran DIAJUKAN -> 200 OK
-    const updateRes = await fetch(`${baseUrl}/api/setoran/${createdId}`, {
+    const updateRes = await apiFetch(`${baseUrl}/api/setoran/${createdId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -226,7 +257,7 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     assert.equal(updatedBody.data.logSetoran.at(-1)?.aksi, 'UPDATE');
 
     // 8. PUT dan DELETE pada setoran DISETUJUI -> 409 INVALID_STATUS_TRANSITION
-    const putLockedRes = await fetch(`${baseUrl}/api/setoran/${setoranDisetujui.id}`, {
+    const putLockedRes = await apiFetch(`${baseUrl}/api/setoran/${setoranDisetujui.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -239,13 +270,13 @@ test('BE-02: CRUD pengajuan setoran (GET :id, POST, PUT, DELETE) dan seluruh gua
     });
     assert.equal(putLockedRes.status, 409);
 
-    const delLockedRes = await fetch(`${baseUrl}/api/setoran/${setoranDisetujui.id}`, {
+    const delLockedRes = await apiFetch(`${baseUrl}/api/setoran/${setoranDisetujui.id}`, {
       method: 'DELETE',
     });
     assert.equal(delLockedRes.status, 409);
 
     // 9. DELETE pada setoran DIAJUKAN -> 200 OK (membersihkan data uji)
-    const deleteRes = await fetch(`${baseUrl}/api/setoran/${createdId}`, {
+    const deleteRes = await apiFetch(`${baseUrl}/api/setoran/${createdId}`, {
       method: 'DELETE',
     });
     assert.equal(deleteRes.status, 200);
@@ -267,6 +298,8 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
     throw new Error('Gagal mendapatkan port server pengujian.');
   }
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const { token: pengurusToken } = await loginForTest(baseUrl, 'pengurus@sortdepot.id', 'pengurus123');
+  const apiFetch = makeAuthFetch(pengurusToken);
 
   let bankId: number | null = null;
   let jenisId: number | null = null;
@@ -274,7 +307,7 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
 
   try {
     // 1. Bank Sampah CRUD
-    const bankCreate = await fetch(`${baseUrl}/api/bank-sampah`, {
+    const bankCreate = await apiFetch(`${baseUrl}/api/bank-sampah`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -288,7 +321,7 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
     bankId = bankCreatedBody.data.id;
     assert.equal(bankCreatedBody.data.aktif, true);
 
-    const bankToggle = await fetch(`${baseUrl}/api/bank-sampah/${bankId}`, {
+    const bankToggle = await apiFetch(`${baseUrl}/api/bank-sampah/${bankId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ aktif: false }),
@@ -297,15 +330,15 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
     const bankToggledBody = (await bankToggle.json()) as { data: { aktif: boolean } };
     assert.equal(bankToggledBody.data.aktif, false);
 
-    const bankList = await fetch(`${baseUrl}/api/bank-sampah?aktif=false`);
+    const bankList = await apiFetch(`${baseUrl}/api/bank-sampah?aktif=false`);
     assert.equal(bankList.status, 200);
 
-    const bankDel = await fetch(`${baseUrl}/api/bank-sampah/${bankId}`, { method: 'DELETE' });
+    const bankDel = await apiFetch(`${baseUrl}/api/bank-sampah/${bankId}`, { method: 'DELETE' });
     assert.equal(bankDel.status, 200);
     bankId = null;
 
     // 2. Jenis Sampah CRUD
-    const jenisCreate = await fetch(`${baseUrl}/api/jenis-sampah`, {
+    const jenisCreate = await apiFetch(`${baseUrl}/api/jenis-sampah`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -319,19 +352,19 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
     jenisId = jenisCreatedBody.data.id;
     assert.equal(jenisCreatedBody.data.poinPerKg, 250);
 
-    const jenisUpdate = await fetch(`${baseUrl}/api/jenis-sampah/${jenisId}`, {
+    const jenisUpdate = await apiFetch(`${baseUrl}/api/jenis-sampah/${jenisId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ poinPerKg: 350 }),
     });
     assert.equal(jenisUpdate.status, 200);
 
-    const jenisDel = await fetch(`${baseUrl}/api/jenis-sampah/${jenisId}`, { method: 'DELETE' });
+    const jenisDel = await apiFetch(`${baseUrl}/api/jenis-sampah/${jenisId}`, { method: 'DELETE' });
     assert.equal(jenisDel.status, 200);
     jenisId = null;
 
     // 3. Warga CRUD + proteksi saldoPoin + 409 RELATION_CONFLICT pada seed
-    const wargaCreate = await fetch(`${baseUrl}/api/warga`, {
+    const wargaCreate = await apiFetch(`${baseUrl}/api/warga`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -346,7 +379,7 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
     wargaId = wargaCreatedBody.data.id;
     assert.equal(wargaCreatedBody.data.saldoPoin, 0);
 
-    const wargaUpdate = await fetch(`${baseUrl}/api/warga/${wargaId}`, {
+    const wargaUpdate = await apiFetch(`${baseUrl}/api/warga/${wargaId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ nama: 'Warga Uji Updated', saldoPoin: 999999 }),
@@ -356,7 +389,7 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
     assert.equal(wargaUpdatedBody.data.nama, 'Warga Uji Updated');
     assert.equal(wargaUpdatedBody.data.saldoPoin, 0);
 
-    const wargaDel = await fetch(`${baseUrl}/api/warga/${wargaId}`, { method: 'DELETE' });
+    const wargaDel = await apiFetch(`${baseUrl}/api/warga/${wargaId}`, { method: 'DELETE' });
     assert.equal(wargaDel.status, 200);
     wargaId = null;
 
@@ -365,7 +398,7 @@ test('BE-03: CRUD master data (bank-sampah, jenis-sampah, warga) dan proteksi sa
       where: { setoran: { some: {} } },
       select: { id: true },
     });
-    const conflictDel = await fetch(`${baseUrl}/api/warga/${seededWarga.id}`, { method: 'DELETE' });
+    const conflictDel = await apiFetch(`${baseUrl}/api/warga/${seededWarga.id}`, { method: 'DELETE' });
     assert.equal(conflictDel.status, 409);
     const conflictBody = (await conflictDel.json()) as { error: { code: string } };
     assert.equal(conflictBody.error.code, 'RELATION_CONFLICT');
@@ -387,6 +420,8 @@ test('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin
     throw new Error('Gagal mendapatkan port server pengujian.');
   }
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const { token: pengurusToken } = await loginForTest(baseUrl, 'pengurus@sortdepot.id', 'pengurus123');
+  const apiFetch = makeAuthFetch(pengurusToken);
 
   const bank = await prisma.bankSampah.findFirstOrThrow({ where: { nama: 'Bank Sampah Sukolilo' } });
   const warga = await prisma.warga.findFirstOrThrow({ orderBy: { id: 'asc' } });
@@ -405,7 +440,7 @@ test('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin
   let createdId: number | null = null;
 
   try {
-    const createRes = await fetch(`${baseUrl}/api/setoran`, {
+    const createRes = await apiFetch(`${baseUrl}/api/setoran`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Warga' },
       body: JSON.stringify({
@@ -428,7 +463,7 @@ test('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin
     assert.equal(created.data.totalBeratKg, 8);
     assert.equal(created.data.totalPoin, 2100);
 
-    const approveRes = await fetch(`${baseUrl}/api/setoran/${createdId}/approve`, {
+    const approveRes = await apiFetch(`${baseUrl}/api/setoran/${createdId}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Pengurus' },
       body: JSON.stringify({ aktor: 'Pengurus' }),
@@ -444,7 +479,7 @@ test('Positive case: DIAJUKAN -> DISETUJUI (terisiKg naik) -> SELESAI (saldoPoin
     assert.equal(Number(kapPetAfterApprove.terisiKg), Number(kapPetBefore.terisiKg) + 5);
     assert.equal(Number(kapKardusAfterApprove.terisiKg), Number(kapKardusBefore.terisiKg) + 3);
 
-    const completeRes = await fetch(`${baseUrl}/api/setoran/${createdId}/complete`, {
+    const completeRes = await apiFetch(`${baseUrl}/api/setoran/${createdId}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Actor-Role': 'Pengurus' },
       body: JSON.stringify({ aktor: 'Pengurus' }),
@@ -492,6 +527,8 @@ test('Negative case rollback: kapasitas 1 item kurang membatalkan seluruh peruba
     throw new Error('Gagal mendapatkan port server pengujian.');
   }
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const { token: pengurusToken } = await loginForTest(baseUrl, 'pengurus@sortdepot.id', 'pengurus123');
+  const apiFetch = makeAuthFetch(pengurusToken);
 
   try {
     const kandidat = await prisma.setoran.findUniqueOrThrow({
@@ -503,7 +540,7 @@ test('Negative case rollback: kapasitas 1 item kurang membatalkan seluruh peruba
       where: { bankSampahId_jenisSampahId: { bankSampahId: kandidat.bankSampahId, jenisSampahId: pet.id } },
     });
 
-    const approveRes = await fetch(`${baseUrl}/api/setoran/${kandidat.id}/approve`, {
+    const approveRes = await apiFetch(`${baseUrl}/api/setoran/${kandidat.id}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ aktor: 'Pengurus' }),
@@ -539,6 +576,8 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     throw new Error('Gagal mendapatkan port server pengujian.');
   }
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const { token: pengurusToken } = await loginForTest(baseUrl, 'pengurus@sortdepot.id', 'pengurus123');
+  const apiFetch = makeAuthFetch(pengurusToken);
 
   const bank = await prisma.bankSampah.findFirstOrThrow({ where: { nama: 'Bank Sampah Sukolilo' } });
   const wargaList = await prisma.warga.findMany({ orderBy: { id: 'asc' }, take: 3 });
@@ -567,7 +606,7 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     });
 
     const postSetoran = async (wargaId: number, jadwalTanggal: string, jenisSampahId: number, beratKg: number) => {
-      const res = await fetch(`${baseUrl}/api/setoran`, {
+      const res = await apiFetch(`${baseUrl}/api/setoran`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -587,20 +626,20 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     const s1 = await postSetoran(wargaList[0].id, '2026-12-29', pet.id, 1);
 
     // 1. Transisi ilegal: complete langsung dari DIAJUKAN -> 409
-    const illegalComplete = await fetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' });
+    const illegalComplete = await apiFetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' });
     assert.equal(illegalComplete.status, 409);
 
     // 2. Klik ganda paralel approve -> 1x 200, 1x 409
     const [app1, app2] = await Promise.all([
-      fetch(`${baseUrl}/api/setoran/${s1}/approve`, { method: 'POST' }),
-      fetch(`${baseUrl}/api/setoran/${s1}/approve`, { method: 'POST' }),
+      apiFetch(`${baseUrl}/api/setoran/${s1}/approve`, { method: 'POST' }),
+      apiFetch(`${baseUrl}/api/setoran/${s1}/approve`, { method: 'POST' }),
     ]);
     assert.deepEqual([app1.status, app2.status].sort(), [200, 409]);
 
     // 3. Klik ganda paralel complete -> 1x 200, 1x 409
     const [cmp1, cmp2] = await Promise.all([
-      fetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' }),
-      fetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' }),
+      apiFetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' }),
+      apiFetch(`${baseUrl}/api/setoran/${s1}/complete`, { method: 'POST' }),
     ]);
     assert.deepEqual([cmp1.status, cmp2.status].sort(), [200, 409]);
 
@@ -611,15 +650,15 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     const s2 = await postSetoran(wargaList[1].id, '2026-12-29', jelantah.id, 3);
     const s3 = await postSetoran(wargaList[2].id, '2026-12-29', jelantah.id, 3);
     const [race1, race2] = await Promise.all([
-      fetch(`${baseUrl}/api/setoran/${s2}/approve`, { method: 'POST' }),
-      fetch(`${baseUrl}/api/setoran/${s3}/approve`, { method: 'POST' }),
+      apiFetch(`${baseUrl}/api/setoran/${s2}/approve`, { method: 'POST' }),
+      apiFetch(`${baseUrl}/api/setoran/${s3}/approve`, { method: 'POST' }),
     ]);
     assert.deepEqual([race1.status, race2.status].sort(), [200, 400]);
 
     const winnerId = race1.status === 200 ? s2 : s3;
 
     // 5. Cancel setoran DISETUJUI -> terisiKg kembali berkurang
-    const cancelRes = await fetch(`${baseUrl}/api/setoran/${winnerId}/cancel`, {
+    const cancelRes = await apiFetch(`${baseUrl}/api/setoran/${winnerId}/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ alasan: 'Uji pembatalan BE-08' }),
@@ -631,7 +670,7 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     assert.equal(Number(kapJelantahAfterCancel.terisiKg), Number(kapJelantahBefore.terisiKg));
 
     // 6. Angkut gudang: input non-angka (boolean) & melebihi terisiKg -> 400 INVALID_AMOUNT; nilai valid -> 200
-    const boolAngkut = await fetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
+    const boolAngkut = await apiFetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ beratAngkutKg: true }),
@@ -640,14 +679,14 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
     const boolAngkutBody = (await boolAngkut.json()) as { error: { code: string } };
     assert.equal(boolAngkutBody.error.code, 'INVALID_AMOUNT');
 
-    const badAngkut = await fetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
+    const badAngkut = await apiFetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ beratAngkutKg: 9999 }),
     });
     assert.equal(badAngkut.status, 400);
 
-    const okAngkut = await fetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
+    const okAngkut = await apiFetch(`${baseUrl}/api/kapasitas/${kapJelantahBefore.id}/angkut`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ beratAngkutKg: 1 }),
@@ -658,13 +697,13 @@ test('Negative case idempotency: approve/complete ganda, transisi ilegal, race c
 
     // 7. Cancel setelah sebagian gudang sempat diangkut -> terisiKg aman ter-clamp ke 0 (tidak diam-diam terlewat)
     const s4 = await postSetoran(wargaList[1].id, '2026-12-30', pet.id, 3);
-    const approveS4 = await fetch(`${baseUrl}/api/setoran/${s4}/approve`, { method: 'POST' });
+    const approveS4 = await apiFetch(`${baseUrl}/api/setoran/${s4}/approve`, { method: 'POST' });
     assert.equal(approveS4.status, 200);
     await prisma.kapasitasBankSampah.update({
       where: { id: kapPetBefore.id },
       data: { terisiKg: 1 },
     });
-    const cancelS4 = await fetch(`${baseUrl}/api/setoran/${s4}/cancel`, {
+    const cancelS4 = await apiFetch(`${baseUrl}/api/setoran/${s4}/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ alasan: 'Uji clamp kapasitas saat cancel' }),
@@ -703,6 +742,8 @@ test('Dashboard summary cocok dengan agregasi seluruh data terfilter lintas hala
     throw new Error('Gagal mendapatkan port server pengujian.');
   }
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const { token: pengurusToken } = await loginForTest(baseUrl, 'pengurus@sortdepot.id', 'pengurus123');
+  const apiFetch = makeAuthFetch(pengurusToken);
 
   try {
     const bank = await prisma.bankSampah.findFirstOrThrow({ where: { nama: 'Bank Sampah Sukolilo' } });
@@ -711,7 +752,7 @@ test('Dashboard summary cocok dengan agregasi seluruh data terfilter lintas hala
     let page = 1;
     let totalPages = 1;
     do {
-      const res = await fetch(`${baseUrl}/api/setoran?bankSampahId=${bank.id}&limit=5&page=${page}`);
+      const res = await apiFetch(`${baseUrl}/api/setoran?bankSampahId=${bank.id}&limit=5&page=${page}`);
       assert.equal(res.status, 200);
       const body = (await res.json()) as {
         data: Array<{ status: string; totalBeratKg: number; totalPoin: number }>;
@@ -722,7 +763,7 @@ test('Dashboard summary cocok dengan agregasi seluruh data terfilter lintas hala
       page += 1;
     } while (page <= totalPages);
 
-    const summaryRes = await fetch(`${baseUrl}/api/dashboard/summary?bankSampahId=${bank.id}`);
+    const summaryRes = await apiFetch(`${baseUrl}/api/dashboard/summary?bankSampahId=${bank.id}`);
     assert.equal(summaryRes.status, 200);
     const summaryBody = (await summaryRes.json()) as {
       data: {
@@ -740,6 +781,104 @@ test('Dashboard summary cocok dengan agregasi seluruh data terfilter lintas hala
     const statusSum = summaryBody.data.perStatus.reduce((sum, row) => sum + row.jumlah, 0);
     assert.equal(statusSum, allItems.length);
   } finally {
+    server.close();
+  }
+});
+
+test('Auth & RBAC: login, register warga, 401/403 isolation, dan logout', async () => {
+  const server = app.listen(0);
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    server.close();
+    throw new Error('Gagal mendapatkan port server pengujian.');
+  }
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  let registeredUserId: number | null = null;
+  let registeredWargaId: number | null = null;
+
+  try {
+    // 1. Unauthenticated -> 401
+    const unauthRes = await fetch(`${baseUrl}/api/setoran`);
+    assert.equal(unauthRes.status, 401);
+
+    // 2. Wrong password -> 401
+    const badLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'budi@sortdepot.id', password: 'wrong-password' }),
+    });
+    assert.equal(badLoginRes.status, 401);
+
+    // 3. WARGA login -> 200 + Set-Cookie sd_token
+    const wargaLogin = await loginForTest(baseUrl, 'budi@sortdepot.id', 'warga123');
+    assert.equal(wargaLogin.user.role, 'WARGA');
+    assert.match(wargaLogin.cookie, /sd_token=/);
+    const wargaFetch = makeAuthFetch(wargaLogin.token);
+
+    // 4. WARGA blocked 403 on staff endpoints
+    const wargaListMasterRes = await wargaFetch(`${baseUrl}/api/warga`);
+    assert.equal(wargaListMasterRes.status, 403);
+
+    const bankCreateBlocked = await wargaFetch(`${baseUrl}/api/bank-sampah`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nama: 'Bank Illegal', kecamatan: 'Sukolilo', alamat: 'Jl. X' }),
+    });
+    assert.equal(bankCreateBlocked.status, 403);
+
+    const pendingBudiOrAny = await prisma.setoran.findFirstOrThrow({ where: { status: 'DIAJUKAN' } });
+    const approveBlocked = await wargaFetch(`${baseUrl}/api/setoran/${pendingBudiOrAny.id}/approve`, {
+      method: 'POST',
+    });
+    assert.equal(approveBlocked.status, 403);
+
+    // 5. WARGA blocked 403 on another citizen's setoran detail
+    const otherCitizenSetoran = await prisma.setoran.findFirstOrThrow({
+      where: { wargaId: { not: wargaLogin.user.wargaId! } },
+    });
+    const otherDetailRes = await wargaFetch(`${baseUrl}/api/setoran/${otherCitizenSetoran.id}`);
+    assert.equal(otherDetailRes.status, 403);
+
+    // 6. /api/options/setoran-form scoped to 1 warga for WARGA
+    const optsRes = await wargaFetch(`${baseUrl}/api/options/setoran-form`);
+    assert.equal(optsRes.status, 200);
+    const optsBody = (await optsRes.json()) as { data: { warga: Array<{ id: number }> } };
+    assert.equal(optsBody.data.warga.length, 1);
+    assert.equal(optsBody.data.warga[0].id, wargaLogin.user.wargaId);
+
+    // 7. POST /api/auth/register creates WARGA account
+    const uniqueSuffix = Date.now();
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nama: 'Warga Baru Uji',
+        noTelepon: `0899${String(uniqueSuffix).slice(-8)}`,
+        alamat: 'Jl. Uji Registrasi No. 1',
+        username: `warga.uji.${uniqueSuffix}@sortdepot.id`,
+        password: 'password123',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const regBody = (await regRes.json()) as {
+      data: { user: { id: number; role: string; wargaId: number | null } };
+    };
+    assert.equal(regBody.data.user.role, 'WARGA');
+    assert.ok(regBody.data.user.wargaId);
+    registeredUserId = regBody.data.user.id;
+    registeredWargaId = regBody.data.user.wargaId;
+
+    // 8. Logout clears cookie
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST' });
+    assert.equal(logoutRes.status, 200);
+    assert.match(logoutRes.headers.get('set-cookie') || '', /sd_token=;/);
+  } finally {
+    if (registeredUserId) {
+      await prisma.user.deleteMany({ where: { id: registeredUserId } }).catch(() => {});
+    }
+    if (registeredWargaId) {
+      await prisma.warga.deleteMany({ where: { id: registeredWargaId } }).catch(() => {});
+    }
     await prisma.$disconnect();
     server.close();
   }

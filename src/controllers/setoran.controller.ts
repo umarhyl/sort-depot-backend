@@ -1,7 +1,8 @@
 import { Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { formatDateOnly, toNumber } from '../lib/format';
-import { parsePositiveInt, resolveAktor } from '../lib/request';
+import { AktorRole, parsePositiveInt } from '../lib/request';
+import { AppError } from '../middleware/errorHandler';
 import {
   buildSetoranWhere,
   parseIntInRange,
@@ -22,15 +23,25 @@ import {
   rejectSetoran,
 } from '../services/setoranTransaction.service';
 
+function getAktorFromReq(req: Request): AktorRole {
+  return req.user?.role === 'PENGURUS' ? 'Pengurus' : 'Warga';
+}
+
 export async function getSetoranDetailHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
   const data = await getSetoranById(id);
+  if (req.user?.role === 'WARGA' && data.warga.id !== req.user.wargaId) {
+    throw new AppError(403, 'FORBIDDEN', 'Anda tidak memiliki akses ke tiket setoran milik warga lain.');
+  }
   res.json({ data });
 }
 
 export async function listSetoranHandler(req: Request, res: Response): Promise<void> {
   const query = req.query as SetoranListQuery;
   const where = buildSetoranWhere(query);
+  if (req.user?.role === 'WARGA') {
+    where.wargaId = req.user.wargaId ?? -1;
+  }
 
   const sortBy = parseSortBy(query.sortBy);
   const sortOrder = parseSortOrder(query.sortOrder);
@@ -86,48 +97,62 @@ export async function listSetoranHandler(req: Request, res: Response): Promise<v
 }
 
 export async function createSetoranHandler(req: Request, res: Response): Promise<void> {
-  const aktor = resolveAktor(req, 'Warga');
-  const data = await createSetoran(req.body ?? {}, aktor);
+  const aktor = getAktorFromReq(req);
+  const body = { ...(req.body ?? {}) };
+  if (req.user?.role === 'WARGA') {
+    if (!req.user.wargaId) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Akun warga belum terhubung dengan profil warga.');
+    }
+    body.wargaId = req.user.wargaId;
+  }
+  const data = await createSetoran(body, aktor);
   res.status(201).json({ data });
 }
 
 export async function updateSetoranHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
-  const aktor = resolveAktor(req, 'Warga');
-  const data = await updateSetoran(id, req.body ?? {}, aktor);
+  const aktor = getAktorFromReq(req);
+  const isWarga = req.user?.role === 'WARGA';
+  const expectedWargaId = isWarga ? (req.user?.wargaId ?? -1) : undefined;
+  const body = { ...(req.body ?? {}) };
+  if (isWarga) {
+    body.wargaId = expectedWargaId;
+  }
+  const data = await updateSetoran(id, body, aktor, expectedWargaId);
   res.json({ data });
 }
 
 export async function deleteSetoranHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
-  const data = await deleteSetoran(id);
+  const expectedWargaId = req.user?.role === 'WARGA' ? (req.user?.wargaId ?? -1) : undefined;
+  const data = await deleteSetoran(id, expectedWargaId);
   res.json({ data });
 }
 
 export async function approveSetoranHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
-  const aktor = resolveAktor(req, 'Pengurus');
+  const aktor = getAktorFromReq(req);
   const data = await approveSetoran(id, aktor);
   res.json({ data });
 }
 
 export async function rejectSetoranHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
-  const aktor = resolveAktor(req, 'Pengurus');
+  const aktor = getAktorFromReq(req);
   const data = await rejectSetoran(id, req.body?.alasan, aktor);
   res.json({ data });
 }
 
 export async function completeSetoranHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
-  const aktor = resolveAktor(req, 'Pengurus');
+  const aktor = getAktorFromReq(req);
   const data = await completeSetoran(id, aktor);
   res.json({ data });
 }
 
 export async function cancelSetoranHandler(req: Request, res: Response): Promise<void> {
   const id = parsePositiveInt(req.params.id, 'id');
-  const aktor = resolveAktor(req, 'Pengurus');
+  const aktor = getAktorFromReq(req);
   const data = await cancelSetoran(id, req.body?.alasan, aktor);
   res.json({ data });
 }

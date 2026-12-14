@@ -6,8 +6,10 @@ import { parsePositiveInt } from '../lib/request';
 export async function getSetoranFormOptionsHandler(req: Request, res: Response): Promise<void> {
   const rawBankId = req.query.bankSampahId;
 
+  const isWarga = req.user?.role === 'WARGA';
   const [warga, bankSampah] = await Promise.all([
     prisma.warga.findMany({
+      where: isWarga ? { id: req.user?.wargaId ?? -1 } : undefined,
       select: { id: true, nama: true, noTelepon: true, saldoPoin: true },
       orderBy: { nama: 'asc' },
     }),

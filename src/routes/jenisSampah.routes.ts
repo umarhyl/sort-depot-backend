@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { asyncHandler } from '../lib/request';
+import { requireAuth, requireRole } from '../middleware/auth';
 import {
   createJenisSampahHandler,
   deleteJenisSampahHandler,
@@ -9,9 +10,9 @@ import {
 
 const router = Router();
 
-router.get('/', asyncHandler(listJenisSampahHandler));
-router.post('/', asyncHandler(createJenisSampahHandler));
-router.put('/:id', asyncHandler(updateJenisSampahHandler));
-router.delete('/:id', asyncHandler(deleteJenisSampahHandler));
+router.get('/', requireAuth, asyncHandler(listJenisSampahHandler));
+router.post('/', requireAuth, requireRole('PENGURUS'), asyncHandler(createJenisSampahHandler));
+router.put('/:id', requireAuth, requireRole('PENGURUS'), asyncHandler(updateJenisSampahHandler));
+router.delete('/:id', requireAuth, requireRole('PENGURUS'), asyncHandler(deleteJenisSampahHandler));
 
 export default router;

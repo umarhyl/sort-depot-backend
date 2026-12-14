@@ -9,6 +9,7 @@ import {
   Warga,
 } from '@prisma/client';
 import { calcSubtotalPoin } from '../src/lib/format';
+import { hashPassword } from '../src/lib/auth';
 
 const prisma = new PrismaClient();
 
@@ -114,6 +115,43 @@ async function main(): Promise<void> {
         },
       });
     }
+  }
+
+  // 4b. Akun Login Default (Pengurus & Warga) - selalu upsert sebelum cek setoran
+  const demoUsers = [
+    {
+      username: 'pengurus@sortdepot.id',
+      passwordHash: hashPassword('pengurus123'),
+      nama: 'Admin Pengurus Depot',
+      role: 'PENGURUS' as const,
+      wargaId: null,
+    },
+    {
+      username: 'budi@sortdepot.id',
+      passwordHash: hashPassword('warga123'),
+      nama: 'Budi Santoso',
+      role: 'WARGA' as const,
+      wargaId: wargaMap['081234567001'].id,
+    },
+    {
+      username: 'siti@sortdepot.id',
+      passwordHash: hashPassword('warga123'),
+      nama: 'Siti Aminah',
+      role: 'WARGA' as const,
+      wargaId: wargaMap['081234567002'].id,
+    },
+  ];
+
+  for (const acc of demoUsers) {
+    await prisma.user.upsert({
+      where: { username: acc.username },
+      update: {
+        nama: acc.nama,
+        role: acc.role,
+        wargaId: acc.wargaId,
+      },
+      create: acc,
+    });
   }
 
   // 5. 20 Setoran lintas 5 status (idempotent: lewati jika sudah pernah di-seed)

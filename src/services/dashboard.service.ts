@@ -17,8 +17,11 @@ const ALL_KATEGORI: KategoriSampah[] = [
  * Agregasi dashboard atas seluruh data terfilter lintas halaman (BE-05).
  * Filter 100% konsisten dengan GET /api/setoran karena memakai buildSetoranWhere.
  */
-export async function getDashboardSummary(query: SetoranListQuery) {
+export async function getDashboardSummary(query: SetoranListQuery, scopedWargaId?: number) {
   const where = buildSetoranWhere(query);
+  if (scopedWargaId !== undefined) {
+    where.wargaId = scopedWargaId;
+  }
 
   const filterBankSampahId =
     typeof where.bankSampahId === 'number' ? where.bankSampahId : undefined;

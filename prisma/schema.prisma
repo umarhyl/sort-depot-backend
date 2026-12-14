@@ -30,6 +30,22 @@ enum StatusSetoran {
   DIBATALKAN
 }
 
+enum UserRole {
+  WARGA
+  PENGURUS
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  username     String   @unique
+  passwordHash String
+  nama         String
+  role         UserRole @default(WARGA)
+  wargaId      Int?     @unique
+  createdAt    DateTime @default(now())
+  warga        Warga?   @relation(fields: [wargaId], references: [id], onDelete: SetNull)
+}
+
 model Warga {
   id        Int       @id @default(autoincrement())
   nama      String
@@ -38,6 +54,7 @@ model Warga {
   saldoPoin Int       @default(0)
   createdAt DateTime  @default(now())
   setoran   Setoran[]
+  user      User?
 }
 
 model BankSampah {
