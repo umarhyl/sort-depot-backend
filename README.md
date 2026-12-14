@@ -18,10 +18,12 @@ REST API untuk **Sort Depot** (Sistem Pengelolaan Setoran Sampah Daur Ulang & Ka
 
 ---
 
-## ERD (7 Tabel: Induk–Detail + Many-to-Many + Log)
+## ERD (9 Tabel)
 
 ```mermaid
 erDiagram
+    WARGA o|--o| USER : memiliki
+    USER ||--o{ SESSION : memiliki
     WARGA ||--o{ SETORAN : mengajukan
     BANK_SAMPAH ||--o{ SETORAN : menerima
     BANK_SAMPAH ||--o{ KAPASITAS_BANK_SAMPAH : memiliki
@@ -30,12 +32,27 @@ erDiagram
     JENIS_SAMPAH ||--o{ DETAIL_SETORAN : termasuk_dalam
     SETORAN ||--o{ LOG_SETORAN : mencatat
 
+    USER {
+        int id PK
+        string username UK
+        string passwordHash
+        string nama
+        enum role
+        int wargaId FK
+        datetime createdAt
+    }
+    SESSION {
+        string digest PK
+        int userId FK
+        datetime expiresAt
+    }
     WARGA {
         int id PK
         string nama
         string noTelepon UK
         string alamat
         int saldoPoin
+        datetime createdAt
     }
     BANK_SAMPAH {
         int id PK
@@ -43,19 +60,23 @@ erDiagram
         string kecamatan
         string alamat
         boolean aktif
+        datetime createdAt
     }
     JENIS_SAMPAH {
         int id PK
         string nama UK
         enum kategori
         int poinPerKg
+        datetime createdAt
     }
     KAPASITAS_BANK_SAMPAH {
         int id PK
         int bankSampahId FK
         int jenisSampahId FK
         decimal kapasitasMaksKg
+        decimal reservasiKg
         decimal terisiKg
+        datetime updatedAt
     }
     SETORAN {
         int id PK
@@ -67,6 +88,10 @@ erDiagram
         enum status
         decimal totalBeratKg
         int totalPoin
+        string catatan
+        string alasanStatus
+        datetime createdAt
+        datetime updatedAt
     }
     DETAIL_SETORAN {
         int id PK
@@ -83,6 +108,8 @@ erDiagram
         enum statusBaru
         string aksi
         string aktor
+        string keterangan
+        datetime createdAt
     }
 ```
 
@@ -92,19 +119,21 @@ erDiagram
 
 ```text
 prisma/
-├── schema.prisma        # 7 tabel relasional + enum + index
+├── schema.prisma        # 9 tabel relasional + enum + index
 └── seed.ts              # 6 jenis, 4 bank (1 nonaktif), 5 warga, 18 kapasitas, 20 setoran
 src/
 ├── app.ts               # Entry point Express
 ├── lib/
 │   ├── prisma.ts        # Singleton PrismaClient
 │   └── format.ts        # Konversi Decimal -> Number & pembulatan poin
-├── middleware/          # Error handler & AppError
+├── middleware/          # Autentikasi, otorisasi & error handler
 ├── routes/              # Definisi endpoint Express
 ├── controllers/         # Validasi request & response HTTP
 └── services/            # Logika bisnis & prisma.$transaction
 test/
-└── smoke.test.ts        # Automated test (tsx --test)
+├── smoke.test.ts        # Uji integrasi API
+├── transaction-concurrency.test.ts # Uji transaksi bersamaan
+└── validation.test.ts   # Uji validasi tanpa database
 ```
 
 ---
@@ -139,28 +168,30 @@ npm run db:setup
 
 ## Akun, pengujian dan deployment
 
+- Akun warga dapat mendaftar melalui `POST /api/auth/register`; login di `POST /api/auth/login`, sesi diperiksa di `GET /api/auth/me`, dan logout di `POST /api/auth/logout`. Frontend menggunakan cookie HttpOnly; API juga menerima Bearer token. Warga hanya dapat mengakses setoran miliknya, sementara perubahan master dan transisi status memerlukan peran pengurus.
 - Gunakan Node.js 22.18+ atau 24+. Untuk produksi gunakan NODE_ENV=production dan HTTPS. Teruskan /api dari host frontend ke Express. Batas login dan registrasi gabungan 20 permintaan per menit per IP per proses. Atur pembatasan juga di proxy jika memakai beberapa proses.
 - Untuk membuat pengurus baru, pasang STAFF_USERNAME dan STAFF_PASSWORD unik (minimal 16 karakter) di lingkungan proses lalu jalankan `npm run staff:create`. Hapus variabel setelah selesai. Akun yang sudah ada tidak ditimpa.
 - Data contoh ditujukan untuk basis data berakhiran _demo atau _test. Jalankan `npm run seed:demo` setelah migrasi. Untuk nama lain di luar produksi, set `SEED_DATABASE_CONFIRM` ke nama database yang tepat hanya saat menjalankan seed. Kata sandi demo lama ditolak di produksi.
+- Akun dari seed demo: pengurus `pengurus@sortdepot.id` / `pengurus123`, warga `budi@sortdepot.id` atau `siti@sortdepot.id` / `warga123`. Akun dan kata sandi ini hanya untuk lingkungan demo/tes.
 - Jalankan `npm test` dengan TEST_DATABASE_URL yang menunjuk koneksi langsung ke PostgreSQL khusus berakhiran _test. Setiap eksekusi membuat skema acak, menerapkan migrasi, mengisi data contoh dan menghapus skema tersebut setelah tes.
 - Jalankan `npm run test:unit` untuk memeriksa validasi tanpa database.
 - Jalankan `npm run test:concurrency` dengan `TEST_DATABASE_URL` yang sama untuk menguji persetujuan dan pembatalan multi-item bersamaan.
-- Kapasitas terisi mencakup reservasi. Pengangkutan hanya dapat mengurangi stok fisik yang sudah diterima.
+- `terisiKg` mencakup reservasi (`reservasiKg`) dan stok fisik. Persetujuan menaikkan keduanya; penyelesaian melepas reservasi tanpa mengurangi `terisiKg`; pembatalan mengurangi keduanya. Pengangkutan dibatasi `terisiKg - reservasiKg`.
 
 ## Kontribusi Anggota
 
 | Nama | NRP | Peran | Kontribusi Utama |
 | :--- | :--- | :---: | :--- |
-| Umar | 5027251005 | **BE 1** | Skema Prisma (7 tabel), migrasi + `CHECK` constraint, seed 20 setoran, transaksi atomik (`approve`, `reject`, `complete`, `cancel`, `angkut`), konfigurasi Neon, automated test |
+| Umar | 5027251005 | **BE 1** | Skema Prisma (9 tabel), migrasi + `CHECK` constraint, seed 20 setoran, transaksi atomik (`approve`, `reject`, `complete`, `cancel`, `angkut`), konfigurasi Neon, automated test |
 | Yovi Prayudya Rizky Ramadhani | 5027251107 | **BE 2** | CRUD master data (`bank-sampah`, `jenis-sampah`, `warga`, `kapasitas`), `GET /api/setoran` (search/filter/sort/pagination), dropdown options, `GET /api/dashboard/summary` |
 | Muhammad Satrio Utomo | 5027251022 | **FE 1** | Halaman Daftar Setoran (`/setoran`), Formulir Setoran multi-item (`/setoran/baru`, `/setoran/:id/edit`), Detail Setoran (`/setoran/:id`) |
-| Akhdan Hafiz Anugrah | 5027251094 | **FE 2** | Design system & layout, Dashboard Monitoring (filter & auto-refresh 15 dtk), Master Data & Kapasitas (+ fitur Angkut), QA & dokumentasi |
+| Akhdan Hafiz Anugrah | 5027251094 | **FE 2** | Design system & layout, Dashboard Monitoring (filter & auto-refresh 30 dtk), Master Data & Kapasitas (+ fitur Angkut), QA & dokumentasi |
 
 ---
 
 ## Bukti 3 Skenario Uji
 
-Seluruh skenario uji wajib sudah diverifikasi secara otomatis melalui `npm test` ([test/smoke.test.ts](./test/smoke.test.ts)) pada skema PostgreSQL terisolasi:
+Skenario berikut pernah diverifikasi melalui `npm test` ([test/smoke.test.ts](./test/smoke.test.ts)) pada skema PostgreSQL terisolasi; jalankan kembali untuk memverifikasi kondisi lingkungan saat ini:
 
 | Skenario Uji | Cakupan Pengujian (`npm test`) | Status |
 | :--- | :--- | :---: |
