@@ -2,7 +2,7 @@
 
 REST API untuk **Sort Depot** (Sistem Pengelolaan Setoran Sampah Daur Ulang & Kapasitas Bank Sampah) — Proyek Akhir Pemrograman Web (`ET234305`), Departemen Teknologi Informasi ITS.
 
-- **Stack:** Express 4, TypeScript, Prisma 6, PostgreSQL (lokal/Neon)
+- **Stack:** Express 4, TypeScript, Prisma 6, PostgreSQL lokal
 - **Repositori Frontend:** https://github.com/umarhyl/sort-depot-frontend
 - **Kontrak API JSON:** lihat [API_CONTRACT.md](./API_CONTRACT.md)
 
@@ -140,29 +140,65 @@ test/
 
 ## Cara Menjalankan
 
-```powershell
-npm ci
-# Untuk instalasi baru, salin .env.example ke .env dan isi koneksi PostgreSQL.
-# Buat nilai AUTH_SECRET yang unik untuk setiap lingkungan.
-node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-npm run db:setup
-npm run typecheck
-npm run dev
-```
+Gunakan Node.js 22.18+ atau 24+ dan PostgreSQL lokal. Contoh berikut memakai Ubuntu di WSL dan menjalankan backend dari PowerShell Windows.
 
-### Setup Database Neon (PostgreSQL Serverless)
+1. Instal dan nyalakan PostgreSQL di Ubuntu WSL:
 
-1. Buat project baru di [Neon Console](https://console.neon.tech) (pilih region terdekat, mis. `aws-ap-southeast-1`).
-2. Di halaman **Connection Details**, salin dua URL ke `.env`:
-   - **Pooled connection** -> `DATABASE_URL` (tambahkan `&pgbouncer=true&connect_timeout=15` di belakang `?sslmode=require`).
-   - **Direct connection** (uncheck *Pooled*) -> `DIRECT_URL` (dipakai otomatis oleh Prisma saat migrasi).
-3. Jalankan migrasi. Periksa pengajuan DIAJUKAN ganda pada warga, bank dan tanggal yang sama serta reservasi yang melebihi terisiKg sebelum migrasi. Migrasi berhenti jika ada konflik. Semua sesi lama perlu login ulang.
+   ```bash
+   sudo apt update
+   sudo apt install postgresql postgresql-contrib
+   sudo service postgresql start
+   pg_lsclusters
+   ```
 
-```powershell
-npm run db:setup
-```
+   Catat port cluster yang aktif. Port umumnya `5432`, tetapi bisa berbeda, misalnya `5433`.
 
-4. Cek server aktif di `http://localhost:3000/api/health` dan koneksi database di `http://localhost:3000/api/health/db`.
+2. Buat pengguna dan database demo. Sesuaikan `5432` dengan port cluster, lalu ganti `PASSWORD_KAMU` dengan kata sandi sendiri:
+
+   ```bash
+   sudo -u postgres psql -p 5432 -d postgres
+   ```
+
+   ```sql
+   CREATE USER sort_depot_local WITH PASSWORD 'PASSWORD_KAMU';
+   CREATE DATABASE sort_depot_demo OWNER sort_depot_local;
+   \q
+   ```
+
+   Jika pengguna atau database sudah ada, gunakan konfigurasi yang sesuai; jangan membuat ulang atau me-reset database yang berisi data yang ingin disimpan.
+
+3. Di PowerShell pada folder backend, instal dependensi dan salin konfigurasi:
+
+   ```powershell
+   npm ci
+   Copy-Item .env.example .env
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+   ```
+
+   Isi `DATABASE_URL` dan `DIRECT_URL` di `.env` dengan koneksi lokal yang sama, serta isi `AUTH_SECRET` dengan hasil kunci acak di atas:
+
+   ```env
+   PORT=3000
+   CORS_ORIGIN=http://localhost:5173
+   DATABASE_URL="postgresql://sort_depot_local:PASSWORD_KAMU@127.0.0.1:5432/sort_depot_demo?schema=public"
+   DIRECT_URL="postgresql://sort_depot_local:PASSWORD_KAMU@127.0.0.1:5432/sort_depot_demo?schema=public"
+   AUTH_SECRET="ISI_DENGAN_KUNCI_ACAK"
+   TEST_DATABASE_URL=""
+   ```
+
+   Sesuaikan port, pengguna, kata sandi, dan nama database. Karakter khusus dalam kata sandi URL harus di-URL-encode. Jangan bagikan atau commit `.env`.
+
+4. Terapkan migrasi, isi data demo, dan jalankan backend:
+
+   ```powershell
+   npm run db:setup
+   npm run seed:demo
+   npm run dev
+   ```
+
+   Seed contoh ini menggunakan database berakhiran `_demo`. Jika menggunakan nama `sort_depot`, jalankan `$env:SEED_DATABASE_CONFIRM='sort_depot'` pada sesi PowerShell sebelum seed. Seed ditujukan untuk data demo, bukan data produksi.
+
+5. Periksa backend di `http://localhost:3000/api/health` dan koneksi PostgreSQL di `http://localhost:3000/api/health/db`. Mulai ulang backend setelah mengubah `.env`.
 
 ---
 
@@ -182,7 +218,7 @@ npm run db:setup
 
 | Nama | NRP | Peran | Kontribusi Utama |
 | :--- | :--- | :---: | :--- |
-| Umar | 5027251005 | **BE 1** | Skema Prisma (9 tabel), migrasi + `CHECK` constraint, seed 20 setoran, transaksi atomik (`approve`, `reject`, `complete`, `cancel`, `angkut`), konfigurasi Neon, automated test |
+| Umar | 5027251005 | **BE 1** | Skema Prisma (9 tabel), migrasi + `CHECK` constraint, seed 20 setoran, transaksi atomik (`approve`, `reject`, `complete`, `cancel`, `angkut`), konfigurasi PostgreSQL, automated test |
 | Yovi Prayudya Rizky Ramadhani | 5027251107 | **BE 2** | CRUD master data (`bank-sampah`, `jenis-sampah`, `warga`, `kapasitas`), `GET /api/setoran` (search/filter/sort/pagination), dropdown options, `GET /api/dashboard/summary` |
 | Muhammad Satrio Utomo | 5027251022 | **FE 1** | Halaman Daftar Setoran (`/setoran`), Formulir Setoran multi-item (`/setoran/baru`, `/setoran/:id/edit`), Detail Setoran (`/setoran/:id`) |
 | Akhdan Hafiz Anugrah | 5027251094 | **FE 2** | Design system & layout, Dashboard Monitoring (filter & auto-refresh 30 dtk), Master Data & Kapasitas (+ fitur Angkut), QA & dokumentasi |
