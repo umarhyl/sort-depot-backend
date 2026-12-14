@@ -6,11 +6,43 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
 - **Base URL lokal:** `http://localhost:3000/api`
 - **Format sukses:** `{ "data": <object|array>, "meta": <optional object> }`
 - **Format error:** `{ "error": { "code": "<STRING_CODE>", "message": "<pesan manusiawi>", "details": [] } }`
-- **Tipe angka:** Seluruh kolom `Decimal` Prisma (`beratKg`, `totalBeratKg`, `kapasitasMaksKg`, `terisiKg`, `sisaKg`) **wajib dikonversi ke `Number`** sebelum dikirim ke JSON.
+- **Tipe angka:** Kolom berat dan kapasitas (`beratKg`, `totalBeratKg`, `kapasitasMaksKg`, `reservasiKg`, `terisiKg`, `sisaKg`) dikirim sebagai JSON number.
 - **Format tanggal:** `jadwalTanggal` menggunakan string ISO tanggal `YYYY-MM-DD`.
 - **Rumus poin (FE & BE identik):** `subtotalPoin = Math.round(Number(beratKg) * poinPerKg)`.
-- **Sesi** Masuk lewat `POST /api/auth/login` atau daftar warga lewat `POST /api/auth/register`. API menerima cookie HttpOnly atau Bearer token. Peran dan aktor log mengikuti akun. `POST /api/auth/logout` mencabut sesi aktif.
-- **Berat** Kilogram positif dengan maksimal dua desimal. Kapasitas terisi mencakup stok fisik dan reservasi untuk setoran DISETUJUI.
+- **Sesi:** Endpoint bisnis memerlukan sesi melalui cookie HttpOnly atau Bearer token. Peran dan aktor log mengikuti akun. Endpoint health, login, register, dan logout tidak mensyaratkan sesi.
+- **Hak akses:** Warga hanya melihat dan mengubah setoran miliknya; `wargaId` saat warga membuat atau mengubah setoran diambil dari akun. Pengurus dapat mengelola setoran semua warga. Transisi status, semua endpoint `/warga`, dan perubahan master atau kapasitas khusus pengurus. Pembacaan bank sampah, jenis sampah, kapasitas, opsi, dan dashboard tersedia bagi pengguna yang masuk.
+- **Validasi:** ID merupakan bilangan bulat `1–2147483647`. Berat dan kapasitas berupa angka `0.01–99999999.99` dengan maksimal dua desimal. Kapasitas terisi mencakup stok fisik dan reservasi untuk setoran `DISETUJUI`.
+- **Error umum:** sesi tidak valid `401 UNAUTHORIZED`, tidak berhak `403 FORBIDDEN`, JSON tidak valid `400 INVALID_JSON`, body terlalu besar `413 PAYLOAD_TOO_LARGE`, data tidak ditemukan `404 NOT_FOUND`, dan endpoint tidak ditemukan `404 ROUTE_NOT_FOUND`.
+
+---
+
+## 0. Autentikasi (`/api/auth`)
+
+**`POST /api/auth/login`** menerima `{ "username": "budi@sortdepot.id", "password": "..." }` dan mengembalikan `200` dengan cookie sesi serta:
+
+```json
+{
+  "data": {
+    "user": {
+      "id": 2,
+      "username": "budi@sortdepot.id",
+      "nama": "Budi Santoso",
+      "role": "WARGA",
+      "wargaId": 1,
+      "warga": { "id": 1, "nama": "Budi Santoso", "noTelepon": "081234567001", "alamat": "Keputih Gang 3 No. 10", "saldoPoin": 0 }
+    },
+    "token": "<token-sesi>"
+  }
+}
+```
+
+- **`POST /api/auth/register`** menerima `{ "nama", "noTelepon", "alamat", "username", "password" }`; membuat profil dan akun `WARGA`, membuka sesi, dan mengembalikan `201` dengan bentuk respons seperti login. Semua field wajib; username minimal 3 karakter, password minimal 6 karakter dan tidak boleh menggunakan kata sandi demo. Username disimpan dalam huruf kecil. Username atau nomor telepon duplikat → `409 DUPLICATE_RECORD`.
+- **`GET /api/auth/me`** memerlukan sesi dan mengembalikan `{ "data": { "user": { ... } } }` tanpa `token`. Akun pengurus dapat memiliki `wargaId` dan `warga` bernilai `null`.
+- **`POST /api/auth/logout`** mencabut sesi jika token tersedia, menghapus cookie, dan mengembalikan `{ "data": { "loggedOut": true } }`.
+- Kredensial login salah → `401 INVALID_CREDENTIALS`. Login dan register dibatasi bersama 20 permintaan per menit per IP per proses; melebihi batas → `429 RATE_LIMIT`.
+- Cookie memakai `HttpOnly` dan `SameSite=Lax`; pada produksi juga `Secure`. Untuk API lintas klien, token dapat dikirim sebagai `Authorization: Bearer <token-sesi>`.
+
+**Health:** `GET /api/health` mengembalikan `{ "data": { "service": "sort-depot-backend", "status": "ok" } }`; `GET /api/health/db` mengembalikan `{ "data": { "service": "sort-depot-backend", "database": "connected" } }` atau `503 DATABASE_UNAVAILABLE`.
 
 ---
 
@@ -38,7 +70,7 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
   }
 }
 ```
-*(Jika `bankSampahId` tidak dikirim, `jenisSampah` mengembalikan array kosong `[]` atau daftar master tanpa kapasitas.)*
+Jika `bankSampahId` tidak dikirim, `jenisSampah` adalah `[]`. Daftar `warga` hanya berisi profil akun sendiri untuk peran `WARGA`; pengurus menerima seluruh warga. Daftar bank hanya memuat bank aktif.
 
 ---
 
@@ -52,7 +84,9 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
 - `dateFrom`, `dateTo` (`YYYY-MM-DD`, filter `jadwalTanggal`)
 - `sortBy` (`createdAt | jadwalTanggal | totalBeratKg | totalPoin`, default `createdAt`)
 - `sortOrder` (`asc | desc`, default `desc`)
-- `page` (int, default `1`), `limit` (int, default `5`, maks `50`)
+- `page` (int, default `1`), `limit` (int, default `5`, maks `50`); offset `(page - 1) * limit` maksimal `2147483647`.
+
+Warga hanya menerima setoran miliknya; pengurus menerima seluruh data yang cocok dengan filter.
 
 **Response `200 OK`:**
 ```json
@@ -109,11 +143,22 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
         "poinPerKgSnapshot": 300,
         "subtotalPoin": 1500,
         "sisaKapasitasKg": 67.5
+      },
+      {
+        "id": 12,
+        "jenisSampahId": 2,
+        "namaJenis": "Kardus Bekas",
+        "kategori": "KERTAS",
+        "beratKg": 3,
+        "poinPerKgSnapshot": 200,
+        "subtotalPoin": 600,
+        "sisaKapasitasKg": 50
       }
     ],
     "logSetoran": [
       {
         "id": 21,
+        "setoranId": 1,
         "statusSebelumnya": null,
         "statusBaru": "DIAJUKAN",
         "aksi": "CREATE",
@@ -125,6 +170,8 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
   }
 }
 ```
+
+Warga yang mengakses detail setoran warga lain menerima `403 FORBIDDEN`.
 
 ---
 
@@ -144,13 +191,16 @@ Kontrak JSON bersama untuk tim **Backend (`sort-depot-backend`)** dan **Frontend
 }
 ```
 - `POST` mengembalikan `201 Created` dengan object detail setoran.
+- Untuk `WARGA`, `wargaId` dalam body diabaikan dan diganti dengan ID profil dari sesi; pengurus menentukan `wargaId`. `PUT` mengembalikan detail setoran yang telah diubah.
 - `PUT` hanya diizinkan saat status `DIAJUKAN` (selain itu `409 INVALID_STATUS_TRANSITION`).
 - Validasi gagal (items kosong, `beratKg <= 0`, duplikat `jenisSampahId`, bank sampah nonaktif, jenis sampah tidak diterima bank sampah) → `400 VALIDATION_ERROR`.
 - Warga sudah punya setoran `DIAJUKAN` di `bankSampahId` + `jadwalTanggal` sama → `409 DUPLICATE_SUBMISSION`.
+- `DELETE /api/setoran/:id` hanya untuk setoran `DIAJUKAN` dan mengembalikan `{ "data": { "id": 1, "deleted": true } }`; warga hanya boleh menghapus miliknya.
 
 ---
 
 ## 5. Aksi Transisi Status (`POST /api/setoran/:id/<aksi>`)
+Semua aksi pada bagian ini memerlukan peran `PENGURUS` dan mengembalikan detail setoran setelah transisi berhasil.
 - **`POST /api/setoran/:id/approve`** — tanpa body
   - Gagal kapasitas kurang → `400 CAPACITY_EXCEEDED`, contoh:
     ```json
@@ -184,8 +234,10 @@ Batas angkut adalah stok fisik, yaitu `terisiKg - reservasiKg`. Penyelesaian men
         "jenisSampahId": 5,
         "kapasitasMaksKg": 20,
         "terisiKg": 16,
+        "reservasiKg": 3,
         "sisaKg": 4,
         "persenTerisi": 80,
+        "updatedAt": "2026-11-30T05:56:00.000Z",
         "bankSampah": { "id": 1, "nama": "Bank Sampah Sukolilo", "aktif": true },
         "jenisSampah": { "id": 5, "nama": "Minyak Jelantah", "kategori": "MINYAK_JELANTAH", "poinPerKg": 400 }
       }
@@ -197,24 +249,29 @@ Batas angkut adalah stok fisik, yaitu `terisiKg - reservasiKg`. Penyelesaian men
 - **`POST /api/kapasitas/:id/angkut`** — body `{ "beratAngkutKg": 20 }`
   - Mengurangi `terisiKg` secara atomik (`WHERE "terisiKg" - "reservasiKg" >= $beratAngkutKg`).
   - Jika `beratAngkutKg <= 0` atau `> terisiKg - reservasiKg` → `400 INVALID_AMOUNT`.
+  - Respons `data` memuat `id`, `bankSampahId`, `jenisSampahId`, `kapasitasMaksKg`, `terisiKg`, `reservasiKg`, `sisaKg`, dan `updatedAt`.
+
+Pembacaan kapasitas tersedia untuk akun yang masuk; pembuatan, perubahan, dan pengangkutan khusus pengurus.
 
 ---
 
-## 8. Master Data (`/api/bank-sampah`, `/api/jenis-sampah`, `/api/warga`)
+## 7. Master Data (`/api/bank-sampah`, `/api/jenis-sampah`, `/api/warga`)
 
-### 8.1 Bank Sampah (`/api/bank-sampah`)
+Semua endpoint `/warga` khusus pengurus. Bank sampah dan jenis sampah dapat dibaca pengguna yang masuk; operasi tulis dan hapus khusus pengurus.
+
+### 7.1 Bank Sampah (`/api/bank-sampah`)
 - **`GET /api/bank-sampah?aktif=true|false`** → `{ "data": [{ "id", "nama", "kecamatan", "alamat", "aktif", "createdAt" }] }` (urut `nama asc`).
 - **`POST /api/bank-sampah`** (`201 Created`) — body `{ "nama", "kecamatan", "alamat", "aktif"?: true }` (duplikat `nama` → `409 DUPLICATE_RECORD`).
 - **`PUT /api/bank-sampah/:id`** — body parsial/penuh `{ "nama"?, "kecamatan"?, "alamat"?, "aktif"? }`.
 - **`DELETE /api/bank-sampah/:id`** — ditolak `409 RELATION_CONFLICT` jika masih memiliki `Setoran` atau `KapasitasBankSampah`.
 
-### 8.2 Jenis Sampah (`/api/jenis-sampah`)
+### 7.2 Jenis Sampah (`/api/jenis-sampah`)
 - **`GET /api/jenis-sampah?kategori=...`** → `{ "data": [{ "id", "nama", "kategori", "poinPerKg", "createdAt" }] }` (urut `nama asc`).
 - **`POST /api/jenis-sampah`** (`201 Created`) — body `{ "nama", "kategori", "poinPerKg" }` (`poinPerKg` integer `> 0`, duplikat `nama` → `409 DUPLICATE_RECORD`).
 - **`PUT /api/jenis-sampah/:id`** — body `{ "nama"?, "kategori"?, "poinPerKg"? }` (tidak mengubah `poinPerKgSnapshot` setoran lama).
 - **`DELETE /api/jenis-sampah/:id`** — ditolak `409 RELATION_CONFLICT` jika masih dipakai di `KapasitasBankSampah` atau `DetailSetoran`.
 
-### 8.3 Warga (`/api/warga`)
+### 7.3 Warga (`/api/warga`)
 - **`GET /api/warga`** → `{ "data": [{ "id", "nama", "noTelepon", "alamat", "saldoPoin", "createdAt" }] }` (urut `nama asc`).
 - **`POST /api/warga`** (`201 Created`) — body `{ "nama", "noTelepon", "alamat" }` (`saldoPoin` selalu default `0`, input `saldoPoin` diabaikan; duplikat `noTelepon` → `409 DUPLICATE_RECORD`).
 - **`PUT /api/warga/:id`** — body `{ "nama"?, "noTelepon"?, "alamat"? }` (`saldoPoin` tidak dapat diubah dari endpoint ini).
@@ -222,8 +279,10 @@ Batas angkut adalah stok fisik, yaitu `terisiKg - reservasiKg`. Penyelesaian men
 
 ---
 
-## 7. Dashboard Summary (`GET /api/dashboard/summary`)
+## 8. Dashboard Summary (`GET /api/dashboard/summary`)
 Menerima filter yang sama dengan `GET /api/setoran` (`bankSampahId`, `status`, `metode`, `kategori`, `q`, `dateFrom`, `dateTo`) dan menghitung agregasi atas **seluruh data terfilter lintas halaman**:
+
+Untuk warga, agregasi setoran dibatasi pada miliknya; pengurus melihat semua setoran yang cocok. `kapasitasBank` adalah informasi kapasitas umum: tanpa filter bank, memuat bank aktif; dengan `bankSampahId`, memuat kapasitas bank tersebut. Filter setoran lain tidak membatasi daftar kapasitas.
 
 ```json
 {
@@ -254,6 +313,7 @@ Menerima filter yang sama dengan `GET /api/setoran` (`bankSampahId`, `status`, `
         "kategori": "MINYAK_JELANTAH",
         "kapasitasMaksKg": 20,
         "terisiKg": 16,
+        "reservasiKg": 3,
         "sisaKg": 4,
         "persenTerisi": 80
       }
