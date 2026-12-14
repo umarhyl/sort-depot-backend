@@ -1,4 +1,4 @@
-import prisma from '../lib/prisma';
+import prisma, { sqlSchema } from '../lib/prisma';
 import { toNumber } from '../lib/format';
 import { AppError } from '../middleware/errorHandler';
 import { parsePositiveNumber } from '../lib/request';
@@ -13,7 +13,7 @@ export async function angkutKapasitas(id: number, beratAngkutKgRaw: unknown) {
     }
 
     const affected = await tx.$executeRaw`
-      UPDATE "KapasitasBankSampah"
+      UPDATE ${sqlSchema}."KapasitasBankSampah"
       SET "terisiKg" = "terisiKg" - ${beratAngkutKg}::numeric, "updatedAt" = NOW()
       WHERE "id" = ${id} AND "terisiKg" - "reservasiKg" >= ${beratAngkutKg}::numeric
     `;

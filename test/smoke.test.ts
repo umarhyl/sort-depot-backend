@@ -814,6 +814,21 @@ test('Auth & RBAC: login, register warga, 401/403 isolation, dan logout', async 
     assert.equal(wargaLogin.user.role, 'WARGA');
     assert.match(wargaLogin.cookie, /sd_token=/);
     const wargaFetch = makeAuthFetch(wargaLogin.token);
+    const meRes = await wargaFetch(`${baseUrl}/api/auth/me`);
+    assert.equal(meRes.status, 200);
+    const meBody = await meRes.json() as { data: { user: { id: number; role: string; wargaId: number | null; warga: { id: number; saldoPoin: number } | null } } };
+    assert.equal(meBody.data.user.id, wargaLogin.user.id);
+    assert.equal(meBody.data.user.role, 'WARGA');
+    assert.equal(meBody.data.user.warga?.id, wargaLogin.user.wargaId);
+    assert.equal(typeof meBody.data.user.warga?.saldoPoin, 'number');
+
+    const staffLogin = await loginForTest(baseUrl, 'pengurus@sortdepot.id', 'pengurus123');
+    const staffMeRes = await makeAuthFetch(staffLogin.token)(`${baseUrl}/api/auth/me`);
+    assert.equal(staffMeRes.status, 200);
+    const staffMe = await staffMeRes.json() as { data: { user: { id: number; role: string; warga: unknown } } };
+    assert.equal(staffMe.data.user.id, staffLogin.user.id);
+    assert.equal(staffMe.data.user.role, 'PENGURUS');
+    assert.equal(staffMe.data.user.warga, null);
 
     // 4. WARGA blocked 403 on staff endpoints
     const wargaListMasterRes = await wargaFetch(`${baseUrl}/api/warga`);

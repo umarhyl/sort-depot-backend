@@ -19,8 +19,8 @@ function toFiniteNumber(value: unknown): number {
 
 export function parsePositiveInt(value: unknown, fieldName: string): number {
   const num = toFiniteNumber(value);
-  if (!Number.isInteger(num) || num <= 0) {
-    throw new AppError(400, 'VALIDATION_ERROR', `${fieldName} harus berupa bilangan bulat positif.`);
+  if (!Number.isInteger(num) || num <= 0 || num > 2147483647) {
+    throw new AppError(400, 'VALIDATION_ERROR', `${fieldName} harus berupa bilangan bulat antara 1 dan 2147483647.`);
   }
   return num;
 }

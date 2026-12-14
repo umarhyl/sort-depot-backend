@@ -1,4 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
+
+export const databaseSchema = new URL(process.env.DATABASE_URL!).searchParams.get('schema') || 'public';
+export const sqlSchema = Prisma.raw(`"${databaseSchema.replace(/"/g, '""')}"`);
 
 // Reuse one client across tsx watch reloads to avoid exhausting Neon connection limits.
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };

@@ -15,6 +15,14 @@ export class AppError extends Error {
 }
 
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+  if (err instanceof Error && 'type' in err && err.type === 'entity.parse.failed') {
+    res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Format JSON tidak valid.', details: [] } });
+    return;
+  }
+  if (err instanceof Error && 'type' in err && err.type === 'entity.too.large') {
+    res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Ukuran permintaan terlalu besar.', details: [] } });
+    return;
+  }
   if (err instanceof AppError) {
     res.status(err.statusCode).json({
       error: {

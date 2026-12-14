@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import prisma from '../lib/prisma';
+import prisma, { sqlSchema } from '../lib/prisma';
 import { NumericLike, toNumber } from '../lib/format';
 import { parsePositiveInt, parsePositiveNumber } from '../lib/request';
 import { AppError } from '../middleware/errorHandler';
@@ -135,7 +135,7 @@ export async function updateKapasitasHandler(req: Request, res: Response): Promi
 
     // Conditional update atomik: guard membaca terisiKg terbaru di DB agar tidak race dengan approve
     const updated = await tx.$executeRaw`
-      UPDATE "KapasitasBankSampah"
+      UPDATE ${sqlSchema}."KapasitasBankSampah"
       SET "kapasitasMaksKg" = ${kapasitasMaksKg}::numeric, "updatedAt" = NOW()
       WHERE "id" = ${id} AND "terisiKg" <= ${kapasitasMaksKg}::numeric
     `;

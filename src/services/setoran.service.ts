@@ -1,5 +1,5 @@
 import { MetodeSetoran, Prisma } from '@prisma/client';
-import prisma from '../lib/prisma';
+import prisma, { databaseSchema } from '../lib/prisma';
 import { calcSubtotalPoin, formatDateOnly, toNumber } from '../lib/format';
 import { AktorRole, parseDateOnly, parsePositiveInt, parsePositiveNumber } from '../lib/request';
 import { AppError } from '../middleware/errorHandler';
@@ -161,7 +161,7 @@ async function prepareSetoranMutation(
 async function generateKodeSetoran(tx: Prisma.TransactionClient, jadwalTanggal: Date): Promise<string> {
   const ymd = jadwalTanggal.toISOString().slice(0, 10).replace(/-/g, '');
 
-  const [row] = await tx.$queryRaw<Array<{ seq: bigint }>>`SELECT nextval('ticket_number') AS seq`;
+  const [row] = await tx.$queryRaw<Array<{ seq: bigint }>>`SELECT nextval(format('%I.%I', ${databaseSchema}, 'ticket_number')::regclass) AS seq`;
   return `SD-${ymd}-${String(row.seq).padStart(3, '0')}`;
 }
 

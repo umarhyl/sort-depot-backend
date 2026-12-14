@@ -122,23 +122,15 @@ export async function meHandler(req: Request, res: Response): Promise<void> {
     throw new AppError(401, 'UNAUTHORIZED', 'Sesi tidak valid atau belum login.');
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: req.user.userId },
-    include: {
-      warga: {
-        select: { id: true, nama: true, noTelepon: true, alamat: true, saldoPoin: true },
-      },
-    },
+  const { userId, ...user } = req.user;
+  const warga = user.wargaId === null ? null : await prisma.warga.findUnique({
+    where: { id: user.wargaId },
+    select: { id: true, nama: true, noTelepon: true, alamat: true, saldoPoin: true },
   });
-
-  if (!user) {
-    clearAuthCookie(res);
-    throw new AppError(401, 'UNAUTHORIZED', 'Akun pengguna tidak ditemukan.');
-  }
 
   res.json({
     data: {
-      user: serializeUser(user),
+      user: { id: userId, ...user, warga },
     },
   });
 }

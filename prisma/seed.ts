@@ -366,11 +366,13 @@ async function seed(prisma: Prisma.TransactionClient): Promise<void> {
   console.log('Seed lengkap Sort Depot selesai: 6 jenis, 4 bank, 5 warga, 18 kapasitas, 20 setoran.');
 }
 
-if (process.env.NODE_ENV === 'production' || !/_(demo|test)$/.test(new URL(process.env.DATABASE_URL!).pathname)) {
-  throw new Error('Seed hanya untuk database demo atau tes dengan akhiran _demo atau _test.');
+const databaseName = decodeURIComponent(new URL(process.env.DATABASE_URL!).pathname.slice(1));
+if (process.env.NODE_ENV === 'production' ||
+    (!/_(demo|test)$/.test(databaseName) && process.env.SEED_DATABASE_CONFIRM !== databaseName)) {
+  throw new Error('Seed hanya untuk database demo/tes atau database yang namanya dikonfirmasi lewat SEED_DATABASE_CONFIRM, dan tidak untuk produksi.');
 }
 
-prisma.$transaction(seed, { timeout: 120_000 })
+prisma.$transaction(seed, { timeout: 300_000 })
   .catch((err) => {
     console.error(err);
     process.exit(1);

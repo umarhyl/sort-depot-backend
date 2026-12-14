@@ -141,8 +141,10 @@ npm run db:setup
 
 - Gunakan Node.js 22.18+ atau 24+. Untuk produksi gunakan NODE_ENV=production dan HTTPS. Teruskan /api dari host frontend ke Express. Batas login dan registrasi gabungan 20 permintaan per menit per IP per proses. Atur pembatasan juga di proxy jika memakai beberapa proses.
 - Untuk membuat pengurus baru, pasang STAFF_USERNAME dan STAFF_PASSWORD unik (minimal 16 karakter) di lingkungan proses lalu jalankan `npm run staff:create`. Hapus variabel setelah selesai. Akun yang sudah ada tidak ditimpa.
-- Data contoh hanya untuk basis data berakhiran _demo atau _test. Jalankan `npm run seed:demo` setelah migrasi. Kata sandi demo lama ditolak di produksi.
+- Data contoh ditujukan untuk basis data berakhiran _demo atau _test. Jalankan `npm run seed:demo` setelah migrasi. Untuk nama lain di luar produksi, set `SEED_DATABASE_CONFIRM` ke nama database yang tepat hanya saat menjalankan seed. Kata sandi demo lama ditolak di produksi.
 - Jalankan `npm test` dengan TEST_DATABASE_URL yang menunjuk koneksi langsung ke PostgreSQL khusus berakhiran _test. Setiap eksekusi membuat skema acak, menerapkan migrasi, mengisi data contoh dan menghapus skema tersebut setelah tes.
+- Jalankan `npm run test:unit` untuk memeriksa validasi tanpa database.
+- Jalankan `npm run test:concurrency` dengan `TEST_DATABASE_URL` yang sama untuk menguji persetujuan dan pembatalan multi-item bersamaan.
 - Kapasitas terisi mencakup reservasi. Pengangkutan hanya dapat mengurangi stok fisik yang sudah diterima.
 
 ## Kontribusi Anggota

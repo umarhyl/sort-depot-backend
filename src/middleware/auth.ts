@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { UserRole } from '@prisma/client';
-import prisma from '../lib/prisma';
+import prisma, { sqlSchema } from '../lib/prisma';
 import { extractTokenFromRequest, sessionDigest } from '../lib/auth';
 import { AppError } from './errorHandler';
 
@@ -27,19 +27,17 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
     return;
   }
 
-  prisma.session.findUnique({
-    where: { digest: sessionDigest(token) },
-    select: {
-      expiresAt: true,
-      user: { select: { id: true, username: true, nama: true, role: true, wargaId: true } },
-    },
-  }).then((session) => {
+  prisma.$queryRaw<Array<AuthenticatedUser & { expiresAt: Date }>>`
+    SELECT u.id AS "userId", u.username, u.nama, u.role, u."wargaId", s."expiresAt"
+    FROM ${sqlSchema}."Session" s JOIN ${sqlSchema}."User" u ON u.id = s."userId"
+    WHERE s.digest = ${sessionDigest(token)}
+  `.then(([session]) => {
     if (!session || session.expiresAt <= new Date()) {
       next(new AppError(401, 'UNAUTHORIZED', 'Sesi berakhir. Silakan login ulang.'));
       return;
     }
-    const { id, ...profile } = session.user;
-    req.user = { userId: id, ...profile };
+    const { expiresAt: _expiresAt, ...user } = session;
+    req.user = user;
     next();
   }).catch(next);
 }

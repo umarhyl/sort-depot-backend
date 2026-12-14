@@ -5,9 +5,12 @@ import { parsePositiveInt } from '../lib/request';
 
 export async function getSetoranFormOptionsHandler(req: Request, res: Response): Promise<void> {
   const rawBankId = req.query.bankSampahId;
+  const bankSampahId = rawBankId !== undefined && rawBankId !== null && rawBankId !== ''
+    ? parsePositiveInt(rawBankId, 'bankSampahId')
+    : undefined;
 
   const isWarga = req.user?.role === 'WARGA';
-  const [warga, bankSampah] = await Promise.all([
+  const [warga, bankSampah, kapasitasRows] = await Promise.all([
     prisma.warga.findMany({
       where: isWarga ? { id: req.user?.wargaId ?? -1 } : undefined,
       select: { id: true, nama: true, noTelepon: true, saldoPoin: true },
@@ -17,6 +20,11 @@ export async function getSetoranFormOptionsHandler(req: Request, res: Response):
       where: { aktif: true },
       select: { id: true, nama: true, kecamatan: true },
       orderBy: { nama: 'asc' },
+    }),
+    bankSampahId === undefined ? Promise.resolve([]) : prisma.kapasitasBankSampah.findMany({
+      where: { bankSampahId },
+      include: { jenisSampah: { select: { id: true, nama: true, kategori: true, poinPerKg: true } } },
+      orderBy: { jenisSampah: { nama: 'asc' } },
     }),
   ]);
 
@@ -30,14 +38,7 @@ export async function getSetoranFormOptionsHandler(req: Request, res: Response):
     sisaKg: number;
   }> = [];
 
-  if (rawBankId !== undefined && rawBankId !== null && rawBankId !== '') {
-    const bankSampahId = parsePositiveInt(rawBankId, 'bankSampahId');
-    const kapasitasRows = await prisma.kapasitasBankSampah.findMany({
-      where: { bankSampahId },
-      include: { jenisSampah: { select: { id: true, nama: true, kategori: true, poinPerKg: true } } },
-      orderBy: { jenisSampah: { nama: 'asc' } },
-    });
-
+  if (bankSampahId !== undefined) {
     jenisSampah = kapasitasRows.map((row) => {
       const kapasitasMaksKg = toNumber(row.kapasitasMaksKg);
       const terisiKg = toNumber(row.terisiKg);

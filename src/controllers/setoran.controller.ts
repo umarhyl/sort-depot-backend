@@ -47,6 +47,9 @@ export async function listSetoranHandler(req: Request, res: Response): Promise<v
   const sortOrder = parseSortOrder(query.sortOrder);
   const page = parseIntInRange(query.page, 'page', 1, Number.MAX_SAFE_INTEGER, 1);
   const limit = parseIntInRange(query.limit, 'limit', 1, 50, 5);
+  if ((page - 1) * limit > 2147483647) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Nomor halaman terlalu besar.');
+  }
 
   const [rows, totalItems] = await Promise.all([
     prisma.setoran.findMany({

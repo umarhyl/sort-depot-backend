@@ -1,5 +1,5 @@
 import { Prisma, StatusSetoran } from '@prisma/client';
-import prisma from '../lib/prisma';
+import prisma, { sqlSchema } from '../lib/prisma';
 import { toNumber } from '../lib/format';
 import { AktorRole } from '../lib/request';
 import { AppError } from '../middleware/errorHandler';
@@ -41,7 +41,7 @@ async function loadSetoranUntukAksi(
   id: number,
   includeDetail: boolean
 ): Promise<SetoranUntukAksi | SetoranUntukAksiWithDetail> {
-  await tx.$queryRaw`SELECT id FROM "Setoran" WHERE id = ${id} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM ${sqlSchema}."Setoran" WHERE id = ${id} FOR UPDATE`;
   const baseSelect = {
     id: true,
     status: true,
@@ -77,43 +77,14 @@ async function loadSetoranUntukAksi(
   return setoran;
 }
 
-/**
- * Update kapasitas atomik ala conditional SQL:
- * UPDATE "KapasitasBankSampah" SET "terisiKg" = "terisiKg" + berat
- * WHERE bankSampahId = ... AND jenisSampahId = ... AND "terisiKg" + berat <= "kapasitasMaksKg"
- * Mengembalikan jumlah baris yang ter-update (0 = kapasitas tidak cukup / baris hilang).
- */
-async function tambahTerisiKgAtomic(
-  tx: Prisma.TransactionClient,
-  bankSampahId: number,
-  jenisSampahId: number,
-  beratKg: number
-): Promise<number> {
-  const result = await tx.$executeRaw`
-    UPDATE "KapasitasBankSampah"
-    SET "terisiKg" = "terisiKg" + ${beratKg}::numeric,
-        "reservasiKg" = "reservasiKg" + ${beratKg}::numeric, "updatedAt" = NOW()
-    WHERE "bankSampahId" = ${bankSampahId}
-      AND "jenisSampahId" = ${jenisSampahId}
-      AND ("terisiKg" + ${beratKg}::numeric) <= "kapasitasMaksKg"
+async function lockKapasitas(tx: Prisma.TransactionClient, setoranId: number, bankSampahId: number) {
+  return tx.$queryRaw<Array<{ jenisSampahId: number; kapasitasMaksKg: Prisma.Decimal; terisiKg: Prisma.Decimal }>>`
+    SELECT k."jenisSampahId", k."kapasitasMaksKg", k."terisiKg"
+    FROM ${sqlSchema}."KapasitasBankSampah" k
+    JOIN ${sqlSchema}."DetailSetoran" d ON d."jenisSampahId" = k."jenisSampahId"
+    WHERE d."setoranId" = ${setoranId} AND k."bankSampahId" = ${bankSampahId}
+    ORDER BY k."jenisSampahId" FOR UPDATE OF k
   `;
-  return result;
-}
-
-async function kurangTerisiKgAtomic(
-  tx: Prisma.TransactionClient,
-  bankSampahId: number,
-  jenisSampahId: number,
-  beratKg: number
-): Promise<number> {
-  const result = await tx.$executeRaw`
-    UPDATE "KapasitasBankSampah"
-    SET "terisiKg" = "terisiKg" - ${beratKg}::numeric,
-        "reservasiKg" = "reservasiKg" - ${beratKg}::numeric, "updatedAt" = NOW()
-    WHERE "bankSampahId" = ${bankSampahId}
-      AND "jenisSampahId" = ${jenisSampahId}
-  `;
-  return result;
 }
 
 /** DIAJUKAN -> DISETUJUI: cek kapasitas per item secara atomik, rollback penuh jika ada yang kurang. */
@@ -155,28 +126,14 @@ export async function approveSetoran(id: number, aktor: AktorRole) {
       );
     }
 
-    // Anti race condition lintas setoran: update kapasitas dengan guard SQL per item (urut jenisSampahId asc)
+    // Kunci urut untuk mencegah dua setoran memakai kapasitas yang sama bersamaan.
+    const kapasitas = await lockKapasitas(tx, id, setoran.bankSampahId);
+    const kapasitasMap = new Map(kapasitas.map((row) => [row.jenisSampahId, row]));
     const itemsKurang: KapasitasItemKurang[] = [];
     for (const detail of setoran.detailSetoran) {
-      const affected = await tambahTerisiKgAtomic(
-        tx,
-        setoran.bankSampahId,
-        detail.jenisSampahId,
-        toNumber(detail.beratKg)
-      );
-      if (affected === 0) {
-        const kapasitas = await tx.kapasitasBankSampah.findUnique({
-          where: {
-            bankSampahId_jenisSampahId: {
-              bankSampahId: setoran.bankSampahId,
-              jenisSampahId: detail.jenisSampahId,
-            },
-          },
-          select: { kapasitasMaksKg: true, terisiKg: true },
-        });
-        const sisaKg = kapasitas
-          ? Number((toNumber(kapasitas.kapasitasMaksKg) - toNumber(kapasitas.terisiKg)).toFixed(2))
-          : 0;
+      const slot = kapasitasMap.get(detail.jenisSampahId);
+      if (!slot || slot.kapasitasMaksKg.minus(slot.terisiKg).lessThan(detail.beratKg)) {
+        const sisaKg = slot ? toNumber(slot.kapasitasMaksKg.minus(slot.terisiKg)) : 0;
         itemsKurang.push({
           jenisSampahId: detail.jenisSampahId,
           namaJenis: detail.jenisSampah.nama,
@@ -195,6 +152,15 @@ export async function approveSetoran(id: number, aktor: AktorRole) {
         itemsKurang
       );
     }
+
+    await tx.$executeRaw`
+      UPDATE ${sqlSchema}."KapasitasBankSampah" k
+      SET "terisiKg" = k."terisiKg" + d."beratKg",
+          "reservasiKg" = k."reservasiKg" + d."beratKg", "updatedAt" = NOW()
+      FROM ${sqlSchema}."DetailSetoran" d
+      WHERE d."setoranId" = ${id} AND k."bankSampahId" = ${setoran.bankSampahId}
+        AND k."jenisSampahId" = d."jenisSampahId"
+    `;
 
     await tx.logSetoran.create({
       data: {
@@ -262,10 +228,11 @@ export async function completeSetoran(id: number, aktor: AktorRole) {
       );
     }
 
+    await lockKapasitas(tx, id, setoran.bankSampahId);
     await tx.$executeRaw`
-      UPDATE "KapasitasBankSampah" k
+      UPDATE ${sqlSchema}."KapasitasBankSampah" k
       SET "reservasiKg" = k."reservasiKg" - d."beratKg", "updatedAt" = NOW()
-      FROM "DetailSetoran" d
+      FROM ${sqlSchema}."DetailSetoran" d
       WHERE d."setoranId" = ${id} AND k."bankSampahId" = ${setoran.bankSampahId}
         AND k."jenisSampahId" = d."jenisSampahId"
     `;
@@ -312,15 +279,10 @@ export async function cancelSetoran(id: number, alasanRaw: unknown, aktor: Aktor
       );
     }
 
-    // Kurangi kembali terisiKg (urut jenisSampahId asc)
+    const kapasitas = await lockKapasitas(tx, id, setoran.bankSampahId);
+    const jenisTersedia = new Set(kapasitas.map((slot) => slot.jenisSampahId));
     for (const detail of setoran.detailSetoran) {
-      const affected = await kurangTerisiKgAtomic(
-        tx,
-        setoran.bankSampahId,
-        detail.jenisSampahId,
-        toNumber(detail.beratKg)
-      );
-      if (affected === 0) {
+      if (!jenisTersedia.has(detail.jenisSampahId)) {
         throw new AppError(
           409,
           'CAPACITY_NOT_FOUND',
@@ -328,6 +290,15 @@ export async function cancelSetoran(id: number, alasanRaw: unknown, aktor: Aktor
         );
       }
     }
+
+    await tx.$executeRaw`
+      UPDATE ${sqlSchema}."KapasitasBankSampah" k
+      SET "terisiKg" = k."terisiKg" - d."beratKg",
+          "reservasiKg" = k."reservasiKg" - d."beratKg", "updatedAt" = NOW()
+      FROM ${sqlSchema}."DetailSetoran" d
+      WHERE d."setoranId" = ${id} AND k."bankSampahId" = ${setoran.bankSampahId}
+        AND k."jenisSampahId" = d."jenisSampahId"
+    `;
 
     await tx.logSetoran.create({
       data: {

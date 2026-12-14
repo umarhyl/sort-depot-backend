@@ -9,6 +9,8 @@
     "start": "node dist/app.js",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/smoke.test.ts",
+    "test:unit": "tsx --test test/validation.test.ts",
+    "test:concurrency": "tsx --test test/transaction-concurrency.test.ts",
     "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
